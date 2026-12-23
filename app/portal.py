@@ -16,52 +16,79 @@ _lock = asyncio.Lock()
 
 
 async def _show_login_form(page) -> bool:
-    """Open the portal login panel without entering credentials or CAPTCHA."""
-    password_field = page.locator('input[type="password"]:visible').first
-    if await password_field.count():
+    """Open and confirm the visible login modal; never fill credentials or CAPTCHA."""
+    password = page.locator('input[type="password"]:visible').first
+    if await password.count():
         return True
 
-    # The tax portal exposes login from its public landing page. Prefer the
-    # exact visible label and avoid clicking unrelated navigation controls.
-    login = page.get_by_text(re.compile(r"^\\s*Đăng nhập\\s*$", re.IGNORECASE)).first
+    # Prefer the actual navigation link/button. The previous text regex had
+    # an over-escaped whitespace pattern and could never match the label.
+    candidates = [
+        page.get_by_role("link", name="Đăng nhập", exact=True),
+        page.get_by_role("button", name="Đăng nhập", exact=True),
+        page.locator("a,button,[role=button]").filter(
+            has_text=re.compile(r"^\s*Đăng nhập\s*$", re.IGNORECASE)
+        ),
+    ]
+    for locator in candidates:
+        try:
+            target = locator.first
+            if await target.count() and await target.is_visible():
+                await target.click(timeout=5000)
+                break
+        except Exception:
+            continue
+
     try:
-        await login.wait_for(state="visible", timeout=5000)
-        await login.click(timeout=5000)
-        await page.wait_for_timeout(700)
+        await password.wait_for(state="visible", timeout=10000)
+        return True
     except Exception:
         return False
 
-    try:
-        await page.locator('input[type="password"]:visible').first.wait_for(
-            state="visible", timeout=5000
-        )
-        return True
-    except Exception:
-        # Some portal versions render the login panel in a delayed modal.
-        return False
+
+async def _dispose_browser() -> None:
+    """Release stale Playwright handles before relaunching the persistent profile."""
+    global _context, _playwright
+    if _context is not None:
+        try:
+            await _context.close()
+        except Exception:
+            pass
+        _context = None
+    if _playwright is not None:
+        try:
+            await _playwright.stop()
+        except Exception:
+            pass
+        _playwright = None
 
 
 async def open_portal() -> dict:
-    """Open a persistent portal session directly at its login form."""
+    """Open one persistent portal window and bring its login form into view."""
     global _context, _playwright
     async with _lock:
-        reused = False
         if _context is not None:
             try:
                 pages = _context.pages
                 if pages:
                     page = pages[0]
-                    reused = True
+                    if page.is_closed():
+                        raise RuntimeError("Portal page was closed")
                     if "hoadondientu.gdt.gov.vn" not in page.url:
                         await page.goto(PORTAL_URL, wait_until="domcontentloaded", timeout=60000)
                     login_ready = await _show_login_form(page)
                     return {
-                        "open": True, "url": page.url, "reused": True,
+                        "open": True,
+                        "url": page.url,
+                        "reused": True,
                         "login_form": login_ready,
-                        "message": "Đã mở biểu mẫu đăng nhập." if login_ready else "Phiên cổng đang mở; nếu đã đăng nhập, tiếp tục sử dụng phiên hiện tại."
+                        "message": "Biểu mẫu đăng nhập đã sẵn sàng." if login_ready else "Phiên cổng đang mở; vui lòng kiểm tra cửa sổ trình duyệt."
                     }
+                # Browser was closed by the user; release the old profile lock.
+                await _dispose_browser()
             except Exception:
-                _context = None
+                await _dispose_browser()
+
         profile = CONFIG_DIR / "browser_profile"
         profile.mkdir(parents=True, exist_ok=True)
         _playwright = await async_playwright().start()
@@ -77,19 +104,15 @@ async def open_portal() -> dict:
             await page.goto(PORTAL_URL, wait_until="domcontentloaded", timeout=60000)
             login_ready = await _show_login_form(page)
             return {
-                "open": True, "url": page.url, "reused": False,
+                "open": True,
+                "url": page.url,
+                "reused": False,
                 "login_form": login_ready,
-                "message": "Đã mở biểu mẫu đăng nhập." if login_ready else "Đã mở cổng Thuế; không nhận diện được biểu mẫu đăng nhập tự động."
+                "message": "Biểu mẫu đăng nhập đã sẵn sàng." if login_ready else "Đã mở cổng Thuế nhưng chưa xác nhận được biểu mẫu đăng nhập."
             }
         except Exception:
-            if _context is not None:
-                await _context.close()
-                _context = None
-            if _playwright is not None:
-                await _playwright.stop()
-                _playwright = None
+            await _dispose_browser()
             raise
-
 
 async def portal_status() -> dict:
     if _context is None:
