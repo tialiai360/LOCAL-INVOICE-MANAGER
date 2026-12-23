@@ -13,7 +13,7 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet
 from .core import *
-from .portal import open_portal, portal_status, close_portal, inspect_portal_page, preview_portal_results
+from .portal import open_portal, portal_status, close_portal, inspect_portal_page, preview_portal_results, navigate_to_incoming_invoices
 
 app=FastAPI(title=APP_NAME,version='0.1.0')
 BASE=Path(__file__).resolve().parent.parent
@@ -277,6 +277,14 @@ async def api_portal_inspect():
         return await inspect_portal_page()
     except Exception as exc:
         raise HTTPException(500,f'Không đọc được cấu trúc trang cổng Thuế: {exc}')
+
+
+@app.post('/api/portal/navigate-incoming')
+async def api_portal_navigate_incoming():
+    try:
+        return await navigate_to_incoming_invoices()
+    except Exception as exc:
+        raise HTTPException(500, f"Không mở được mục tra cứu hóa đơn: {exc}")
 
 
 @app.get('/api/portal/preview-results')
