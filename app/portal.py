@@ -59,7 +59,6 @@ async def _show_login_form(page) -> bool:
         page.get_by_role("button", name=re.compile(r"^\\s*Đăng nhập\\s*$", re.IGNORECASE)),
         page.get_by_text(re.compile(r"^\\s*Đăng nhập\\s*$", re.IGNORECASE), exact=False),
     ]
-    clicked = False
     for locator in candidates:
         try:
             count = await locator.count()
@@ -67,10 +66,10 @@ async def _show_login_form(page) -> bool:
                 target = locator.nth(index)
                 if await target.is_visible():
                     await target.click(timeout=4000)
-                    clicked = True
                     break
-            if clicked:
-                break
+            else:
+                continue
+            break
         except Exception:
             continue
 
@@ -118,7 +117,6 @@ def split_date_range(date_from: str, date_to: str, max_months: int = 3) -> list[
 
 def classify_invoice_view_labels(labels: list[str]) -> dict:
     """Classify visible portal tab labels without triggering any portal action."""
-    normalized = [" ".join(str(label).casefold().split()) for label in labels]
     regular = next((x for x in labels if "hóa đơn điện tử" in " ".join(str(x).casefold().split())), None)
     pos = next((x for x in labels if "máy tính tiền" in " ".join(str(x).casefold().split())), None)
     return {
