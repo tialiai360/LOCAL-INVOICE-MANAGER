@@ -22,9 +22,9 @@ SAMPLE_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
       <NBan><Ten>CONG TY TEST</Ten><MST>0312345678</MST></NBan>
       <NMua><MST>1600123456</MST></NMua>
       <TToan>
-        <TgTCThue>1.000.000</TgTCThue>
-        <TgTThue>80.000</TgTThue>
-        <TgTTTBSo>1.080.000</TgTTTBSo>
+        <TgTCThue>1000000</TgTCThue>
+        <TgTThue>80000.00</TgTThue>
+        <TgTTTBSo>1080000</TgTTTBSo>
       </TToan>
     </NDHDon>
   </DLHDon>
@@ -129,3 +129,16 @@ def test_zip_rejects_duplicate_flattened_names(
     with pytest.raises(ValueError, match="trùng tên"):
         core.ingest_zip(archive)
     assert core.invoice_totals()["total"] == 0
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    (1080000.0, 1_080_000), ("1080000.00", 1_080_000),
+    ("1,080,000", 1_080_000), ("1.080.000", 1_080_000),
+])
+def test_money_does_not_inflate_decimal_amounts(raw, expected) -> None:
+    assert core.money(raw) == expected
+
+
+def test_xml_money_treats_dot_as_decimal_separator() -> None:
+    assert core.xml_money("1080000.000000") == 1_080_000
+    assert core.xml_money("123.456") == 123
