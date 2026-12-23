@@ -294,6 +294,56 @@ async def inspect_portal_page() -> dict:
     return {"open": True, "structure": structure}
 
 
+async def navigate_to_incoming_invoices() -> dict:
+    """Navigate through the portal's visible menu only; do not submit a search."""
+    if _context is None or not _context.pages:
+        return {"ok": False, "reason": "NO_BROWSER", "message": "Chưa mở phiên trình duyệt cổng Thuế."}
+    page = _context.pages[0]
+    if page.is_closed() or "hoadondientu.gdt.gov.vn" not in page.url:
+        return {"ok": False, "reason": "PORTAL_NOT_ACTIVE", "message": "Tab cổng Thuế không còn hoạt động."}
+
+    async def click_exact_visible(label: str) -> bool:
+        locator = page.get_by_text(label, exact=True)
+        count = await locator.count()
+        for index in range(min(count, 10)):
+            item = locator.nth(index)
+            try:
+                if await item.is_visible() and await item.is_enabled():
+                    await item.click(timeout=5000)
+                    return True
+            except Exception:
+                continue
+        return False
+
+    body = (await page.locator("body").inner_text()).casefold()
+    if "tra cứu hóa đơn" in body and ("hóa đơn đầu vào" in body or "hóa đơn mua vào" in body):
+        return {"ok": True, "already_there": True, "url": page.url, "message": "Đang ở khu vực tra cứu hóa đơn mua vào."}
+
+    menu_opened = await click_exact_visible("Tra cứu")
+    if menu_opened:
+        await page.wait_for_timeout(500)
+    invoice_opened = await click_exact_visible("Tra cứu hóa đơn")
+    if not invoice_opened:
+        return {
+            "ok": False,
+            "reason": "MENU_NOT_FOUND",
+            "menu_opened": menu_opened,
+            "url": page.url,
+            "message": "Không xác định được mục Tra cứu hóa đơn trên giao diện hiện tại; không thực hiện thao tác khác.",
+        }
+    try:
+        await page.wait_for_load_state("domcontentloaded", timeout=10000)
+    except Exception:
+        pass
+    await page.wait_for_timeout(700)
+    return {
+        "ok": True,
+        "already_there": False,
+        "url": page.url,
+        "message": "Đã mở mục Tra cứu hóa đơn qua menu hiển thị. Chưa thực hiện tìm kiếm.",
+    }
+
+
 async def preview_portal_results() -> dict:
     """Read visible invoice-table text locally for adapter discovery; never read form values."""
     if _context is None or not _context.pages:
