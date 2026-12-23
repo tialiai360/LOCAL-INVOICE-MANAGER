@@ -1,66 +1,79 @@
 @echo off
 setlocal EnableExtensions
-title LOCAL INVOICE MANAGER - Sync from GitHub
+title LOCAL INVOICE MANAGER - Sync and Start
 cd /d "%~dp0"
 
-echo ================================================
-echo   LOCAL INVOICE MANAGER - SYNC FROM GITHUB
-echo ================================================
+echo ========================================================
+echo   LOCAL INVOICE MANAGER - SYNC, RESTART AND START
+echo ========================================================
 echo.
 
 where git >nul 2>&1
 if errorlevel 1 (
   echo [ERROR] Git is not installed or not in PATH.
-  pause
-  exit /b 1
+  goto FAILED
 )
-
 if not exist ".git" (
   echo [ERROR] This folder is not a Git repository.
-  pause
-  exit /b 1
+  goto FAILED
+)
+if not exist ".venv\Scripts\python.exe" (
+  echo [ERROR] Missing .venv. Run the project installer first.
+  goto FAILED
 )
 
 for /f "delims=" %%i in ('git branch --show-current') do set "BRANCH=%%i"
 if not "%BRANCH%"=="main" (
   echo [STOP] Current branch is "%BRANCH%", not main.
-  echo Switch to main before syncing: git switch main
-  pause
-  exit /b 1
+  echo Switch to main before syncing.
+  goto FAILED
 )
 
-REM This script may be the only untracked file on a machine that has not
-REM pulled it yet. Ignore that one exact path; protect every other change.
+REM Protect all local edits and untracked files, except this sync script itself.
 git status --porcelain --untracked-files=all | findstr /v /x /c:"?? SYNC_FROM_GITHUB.bat" >nul
 if not errorlevel 1 goto LOCAL_CHANGES
 
-echo [1/2] Fetching latest changes...
+echo [1/4] Fetching GitHub...
 git fetch origin
 if errorlevel 1 (
   echo [ERROR] Fetch failed. Check network and GitHub authentication.
-  pause
-  exit /b 1
+  goto FAILED
 )
 
 echo.
-echo [2/2] Applying updates with fast-forward only...
+echo [2/4] Updating local source (fast-forward only)...
 git pull --ff-only origin main
 if errorlevel 1 (
-  echo.
-  echo [STOP] Sync was not applied. Local and remote histories may have diverged.
-  echo No local files were overwritten. Resolve the Git state, then run this file again.
-  pause
-  exit /b 1
+  echo [STOP] Sync failed. Local files were not overwritten.
+  goto FAILED
 )
 
 echo.
-echo [OK] Sync completed. Your local source is up to date.
+echo [3/4] Stopping an existing LOCAL INVOICE MANAGER server, if any...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='SilentlyContinue'; Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('uvicorn app.main:app') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
+if errorlevel 1 echo [WARN] Could not confirm whether an older server was stopped.
+
+echo.
+echo [4/4] Starting application at http://127.0.0.1:8765 ...
+start "LOCAL INVOICE MANAGER" "%~dp0.venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8765
+
+echo.
+echo [OK] Sync completed and the application start command was issued.
+echo Wait a few seconds, then open http://127.0.0.1:8765
+echo Keep the LOCAL INVOICE MANAGER server window open while using the app.
+timeout /t 5 >nul
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $r=Invoke-RestMethod -Uri 'http://127.0.0.1:8765/api/health' -TimeoutSec 4; Write-Host ('[HEALTH OK] Database: ' + $r.database) -ForegroundColor Green } catch { Write-Host '[INFO] Server is starting or health check is not ready yet. Check the server window for errors.' -ForegroundColor Yellow }"
+echo.
 pause
 exit /b 0
 
 :LOCAL_CHANGES
 echo [STOP] Local changes or untracked files were found.
-echo Commit, stash, or back up your work before syncing.
-echo This script will not overwrite local changes.
+echo Nothing was overwritten. Back up or commit the changes, then run this file again.
+goto FAILED
+
+:FAILED
+echo.
+echo [FAILED] The application was not restarted.
 pause
 exit /b 1
