@@ -10,6 +10,17 @@ async function checkPortal(){const status=document.querySelector('#portalStatus'
 async function openPortal(){const message=document.querySelector('#portalMessage');const button=document.querySelector('#portal button[onclick="openPortal()"]');if(button){button.disabled=true;button.textContent='Đang kết nối…'}message.textContent='Đang mở cổng Thuế và kiểm tra biểu mẫu đăng nhập…';try{const r=await fetch('/api/portal/open',{method:'POST'});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Không mở được trình duyệt');document.querySelector('#portalStatus').textContent=d.login_form?'Đã mở biểu mẫu đăng nhập':'Phiên trình duyệt đang hoạt động';message.textContent=d.message||'Đã kết nối cổng Thuế.'}catch(e){message.textContent='Không kết nối được cổng Thuế: '+String(e)}finally{if(button){button.disabled=false;button.textContent='Kết nối cổng Thuế'}}}
 async function closePortal(){const r=await fetch('/api/portal/close',{method:'POST'});const d=await r.json();document.querySelector('#portalStatus').textContent='Đã đóng trình duyệt';document.querySelector('#portalMessage').textContent='Đã đóng cửa sổ; hồ sơ phiên đăng nhập cục bộ được giữ lại.'}
 
+async function navigateIncoming(){
+ const el=document.querySelector('#portalMessage');
+ el.textContent='Đang mở mục Tra cứu hóa đơn bằng menu chính thức…';
+ try{
+  const r=await fetch('/api/portal/navigate-incoming',{method:'POST'});
+  const d=await r.json();
+  if(!r.ok)throw new Error(d.detail||'Không mở được mục tra cứu');
+  el.textContent=d.message||'Đã xử lý điều hướng.';
+  if(d.ok)await inspectPortal();
+ }catch(e){el.textContent='Không điều hướng được: '+String(e)}
+}
 async function inspectPortal(){
  const el=document.querySelector('#portalMessage'),out=document.querySelector('#portalInspect');
  el.textContent='Đang phân tích DOM của tab cổng Thuế hiện tại (chỉ đọc)…';
