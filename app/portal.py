@@ -127,3 +127,30 @@ async def inspect_portal_page() -> dict:
       return {title:document.title, url:location.origin + location.pathname, inputs, buttons, tables, links, pagination};
     }""")
     return {"open": True, "structure": structure}
+
+
+async def preview_portal_results() -> dict:
+    """Read visible invoice-table text locally for adapter discovery; never read form values."""
+    if _context is None or not _context.pages:
+        return {"open": False, "message": "Chưa mở trình duyệt cổng Thuế."}
+    page = _context.pages[0]
+    result = await page.evaluate("""() => {
+      const visible = el => {
+        const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
+      };
+      const text = el => (el.innerText || el.textContent || '').trim().replace(/\\s+/g,' ').slice(0,500);
+      const tables = Array.from(document.querySelectorAll('table,[role=grid]')).filter(visible).slice(0,15).map((table,index) => {
+        const headers = Array.from(table.querySelectorAll('thead th,[role=columnheader]')).map(text).filter(Boolean);
+        const rows = Array.from(table.querySelectorAll('tbody tr,[role=row]')).filter(visible).slice(0,8).map(row =>
+          Array.from(row.querySelectorAll('td,[role=gridcell]')).map(text).filter((v,i,a) => i < 40)
+        );
+        return {index, headers, rowCount: table.querySelectorAll('tbody tr,[role=row]').length, sampleRows: rows};
+      });
+      const pageControls = Array.from(document.querySelectorAll('button,[role=button],a')).filter(visible).map(el => ({
+        text:text(el), ariaLabel:el.getAttribute('aria-label') || '', title:el.getAttribute('title') || '',
+        disabled:!!el.disabled
+      })).filter(x => /next|previous|prev|sau|trước|tiếp|đầu|cuối|[0-9]/i.test(x.text+' '+x.ariaLabel+' '+x.title)).slice(0,60);
+      return {title:document.title, url:location.origin+location.pathname, tables, pageControls};
+    }""")
+    return {"open": True, "preview": result, "note": "Chỉ đọc tối đa 8 dòng mẫu đang hiển thị trong bảng; không thao tác tra cứu, không đọc mật khẩu/OTP/cookie."}
