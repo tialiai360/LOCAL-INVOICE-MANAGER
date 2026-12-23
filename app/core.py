@@ -70,11 +70,25 @@ def init_db():
 def log(action, detail, invoice_id=None):
     with connect() as c: c.execute('INSERT INTO audit_log(created_at,action,invoice_id,detail) VALUES(?,?,?,?)',(datetime.now().isoformat(timespec='seconds'),action,invoice_id,str(detail)))
 
-def money(v):
-    if v is None or str(v).strip()=='': return None
-    s=re.sub(r'[^0-9,.-]','',str(v)).replace('.','').replace(',','.')
+def _to_int(s):
     try: return int(Decimal(s).quantize(Decimal('1')))
     except (InvalidOperation, ValueError): return None
+
+def money(v):
+    """Số tiền từ bảng thanh toán (ô số Excel hoặc chuỗi kiểu Việt Nam/quốc tế)."""
+    if v is None or str(v).strip()=='': return None
+    if isinstance(v,(int,float,Decimal)): return _to_int(str(v))
+    s=re.sub(r'[^0-9,.-]','',str(v))
+    if re.fullmatch(r'-?\d+\.\d{1,2}',s): return _to_int(s)
+    if re.fullmatch(r'-?\d{1,3}(,\d{3}){2,}(\.\d+)?|-?\d{1,3}(,\d{3})+\.\d+',s): return _to_int(s.replace(',',''))
+    return _to_int(s.replace('.','').replace(',','.'))
+
+def xml_money(v):
+    """Số trong XML hóa đơn: dấu chấm là dấu thập phân, không phân cách hàng nghìn."""
+    if v is None: return None
+    s=v.strip()
+    if re.fullmatch(r'-?\d+(\.\d+)?',s): return _to_int(s)
+    return money(s)
 
 def text_at(root, xpath):
     x=root.xpath(xpath)
@@ -95,15 +109,15 @@ def parse_invoice_xml(data: bytes):
       'invoice_number':text_at(root,'//*[local-name()="SHDon"]'),
       'issue_date':text_at(root,'//*[local-name()="NLap"]'),
       'currency':text_at(root,'//*[local-name()="DVTTe"]') or 'VND',
-      'subtotal':money(text_at(root,'//*[local-name()="TgTCThue"]') or text_at(root,'//*[local-name()="TgTThue"]')),
-      'tax_total':money(text_at(root,'//*[local-name()="TgTThue"]')),
-      'discount_total':money(text_at(root,'//*[local-name()="TgTTTBietTru"]') or text_at(root,'//*[local-name()="TgCKTMai"]')),
-      'fee_total':money(text_at(root,'//*[local-name()="TgPhi"]')),
-      'grand_total':money(text_at(root,'//*[local-name()="TgTTTBSo"]') or text_at(root,'//*[local-name()="TgTTTBietTru"]')),
+      'subtotal':xml_money(text_at(root,'//*[local-name()="TgTCThue"]')),
+      'tax_total':xml_money(text_at(root,'//*[local-name()="TgTThue"]')),
+      'discount_total':xml_money(text_at(root,'//*[local-name()="TgTTTBietTru"]') or text_at(root,'//*[local-name()="TgCKTMai"]')),
+      'fee_total':xml_money(text_at(root,'//*[local-name()="TgPhi"]')),
+      'grand_total':xml_money(text_at(root,'//*[local-name()="TgTTTBSo"]') or text_at(root,'//*[local-name()="TgTTTBietTru"]')),
     }
     # Prefer canonical total field where available; avoid confusing subtotal/tax names.
     if fields['grand_total'] is None:
-        fields['grand_total']=money(text_at(root,'//*[local-name()="TgTTTBSo"]'))
+        fields['grand_total']=xml_money(text_at(root,'//*[local-name()="TgTTTBSo"]'))
     fields['tax_result']='NOT_VERIFIED'
     fields['invoice_type']='E_INVOICE'
     fields['invoice_status']='UNKNOWN'
