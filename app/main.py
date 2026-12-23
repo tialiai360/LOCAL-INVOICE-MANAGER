@@ -13,6 +13,7 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet
 from .core import *
+from .portal import open_portal, portal_status, close_portal
 
 app=FastAPI(title=APP_NAME,version='0.1.0')
 BASE=Path(__file__).resolve().parent.parent
@@ -227,6 +228,24 @@ def export_xlsx():
         letter=col[0].column_letter; ws.column_dimensions[letter].width=min(max(max(len(str(x.value or '')) for x in col)+2,12),42)
     out=io.BytesIO(); wb.save(out); out.seek(0)
     return StreamingResponse(out,media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename=invoice_report.xlsx'})
+
+@app.post('/api/portal/open')
+async def api_portal_open():
+    try:
+        return await open_portal()
+    except Exception as exc:
+        raise HTTPException(500,f'Không mở được trình duyệt cổng Thuế: {exc}')
+
+
+@app.get('/api/portal/status')
+async def api_portal_status():
+    return await portal_status()
+
+
+@app.post('/api/portal/close')
+async def api_portal_close():
+    return await close_portal()
+
 
 @app.get('/api/health')
 def health(): return {'ok':True,'root':str(ROOT),'database':str(db_path()),'time':datetime.now().isoformat(timespec='seconds')}
