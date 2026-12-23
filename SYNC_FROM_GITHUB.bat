@@ -49,41 +49,53 @@ if /i not "%BRANCH%"=="main" (
     goto FAILED
 )
 
-echo [CHECK] Checking tracked local changes...
-git diff --quiet
+echo [CHECK] Checking local source changes...
+git diff --quiet -- . ":(exclude)SYNC_FROM_GITHUB.bat"
 if errorlevel 1 goto LOCAL_CHANGES
 git diff --cached --quiet
 if errorlevel 1 goto LOCAL_CHANGES
 
-echo [INFO] Untracked local files are preserved and do not block sync.
-echo [INFO] If an incoming Git file conflicts with one, Git will stop safely.
+REM The runner is a temporary copy, so the tracked BAT itself can safely
+REM be refreshed from origin. Keep a recovery copy until pull succeeds.
+set "LIM_BAT_BACKUP=%TEMP%\LIM_SYNC_BACKUP_%RANDOM%_%RANDOM%.bat"
+set "LIM_BAT_CHANGED=0"
+git diff --quiet -- SYNC_FROM_GITHUB.bat
+if errorlevel 1 (
+    copy /y "SYNC_FROM_GITHUB.bat" "%LIM_BAT_BACKUP%" >nul
+    if errorlevel 1 (
+        echo [ERROR] Cannot back up the current sync BAT.
+        goto FAILED
+    )
+    set "LIM_BAT_CHANGED=1"
+    git restore --worktree -- SYNC_FROM_GITHUB.bat
+    if errorlevel 1 goto RESTORE_FAILED
+)
+
+echo [INFO] Untracked files are preserved; they do not block sync.
+echo [INFO] Tracked source changes other than this BAT are protected.
 
 echo.
 echo [1/3] Fetching GitHub...
 git fetch origin
-if errorlevel 1 goto FAILED
+if errorlevel 1 goto RESTORE_FAILED
 
 echo.
 echo [2/3] Updating source...
 git pull --ff-only origin main
-if errorlevel 1 (
-    echo [ERROR] Fast-forward update failed. Local files were not forcibly changed.
-    goto FAILED
-)
+if errorlevel 1 goto RESTORE_FAILED
+
+if "%LIM_BAT_CHANGED%"=="1" del "%LIM_BAT_BACKUP%" >nul 2>&1
 
 echo.
 echo [3/3] Checking application on port 8765...
-
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
  "$ErrorActionPreference='SilentlyContinue'; try { $r=Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8765/api/health' -TimeoutSec 3; if ($r.StatusCode -eq 200) { exit 0 } } catch {}; exit 1"
-
 if not errorlevel 1 goto APP_ALREADY_RUNNING
 
 netstat -ano | findstr /r /c:":8765 .*LISTENING" >nul
 if not errorlevel 1 (
-    echo [ERROR] Port 8765 is occupied, but it is not responding as LOCAL INVOICE MANAGER.
+    echo [ERROR] Port 8765 is occupied by another application.
     echo The existing process was NOT terminated.
-    echo Check it with: netstat -ano ^| findstr :8765
     goto FAILED
 )
 
@@ -98,7 +110,6 @@ for /l %%i in (1,1,20) do (
     timeout /t 1 /nobreak >nul
 )
 echo [ERROR] Server did not respond to /api/health within 20 seconds.
-echo Check the LOCAL INVOICE MANAGER SERVER window for errors.
 goto FAILED
 
 :APP_ALREADY_RUNNING
@@ -119,14 +130,22 @@ exit /b 0
 
 :LOCAL_CHANGES
 echo.
-echo [STOP] Tracked local changes were found.
-echo No local changes were overwritten.
-echo Run git status --short to inspect and back up or commit them.
+echo [STOP] Local changes in tracked source files were found.
+echo No source code was overwritten.
+echo Run git status --short to inspect them.
+goto FAILED
+
+:RESTORE_FAILED
+echo.
+echo [ERROR] Sync failed. Attempting to restore the previous BAT...
+if "%LIM_BAT_CHANGED%"=="1" (
+    copy /y "%LIM_BAT_BACKUP%" "SYNC_FROM_GITHUB.bat" >nul
+)
 goto FAILED
 
 :FAILED
 echo.
 echo [FAILED] Sync or startup did not complete.
-echo No local work was forcibly deleted.
+echo No local source code was forcibly deleted.
 pause
 exit /b 1
