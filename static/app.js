@@ -10,7 +10,16 @@ async function checkPortal(){const status=document.querySelector('#portalStatus'
 async function openPortal(){const message=document.querySelector('#portalMessage');const button=document.querySelector('#portal button[onclick="openPortal()"]');if(button){button.disabled=true;button.textContent='Đang kết nối…'}message.textContent='Đang mở cổng Thuế và kiểm tra biểu mẫu đăng nhập…';try{const r=await fetch('/api/portal/open',{method:'POST'});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Không mở được trình duyệt');document.querySelector('#portalStatus').textContent=d.login_form?'Đã mở biểu mẫu đăng nhập':'Phiên trình duyệt đang hoạt động';message.textContent=d.message||'Đã kết nối cổng Thuế.'}catch(e){message.textContent='Không kết nối được cổng Thuế: '+String(e)}finally{if(button){button.disabled=false;button.textContent='Kết nối cổng Thuế'}}}
 async function closePortal(){const r=await fetch('/api/portal/close',{method:'POST'});const d=await r.json();document.querySelector('#portalStatus').textContent='Đã đóng trình duyệt';document.querySelector('#portalMessage').textContent='Đã đóng cửa sổ; hồ sơ phiên đăng nhập cục bộ được giữ lại.'}
 
-async function inspectPortal(){const el=document.querySelector('#portalMessage');el.textContent='Đang đọc cấu trúc giao diện hiện tại…';try{const r=await fetch('/api/portal/inspect');const d=await r.json();if(!r.ok)throw new Error(d.detail||'Không đọc được trang');if(!d.open){el.textContent=d.message||'Chưa mở trình duyệt';return}const s=d.structure||{};el.textContent='Đã nhận cấu trúc trang: '+(s.title||'')+' · '+(s.inputs||[]).length+' trường nhập · '+(s.buttons||[]).length+' nút · '+(s.links||[]).length+' liên kết. Chỉ đọc nhãn/selector, không đọc mật khẩu, cookie hay nội dung hóa đơn.';document.querySelector('#portalInspect').textContent=JSON.stringify(s,null,2)}catch(e){el.textContent=String(e)}}
-
-
+async function inspectPortal(){
+ const el=document.querySelector('#portalMessage'),out=document.querySelector('#portalInspect');
+ el.textContent='Đang phân tích DOM của tab cổng Thuế hiện tại (chỉ đọc)…';
+ try{
+  const r=await fetch('/api/portal/inspect');const d=await r.json();
+  if(!r.ok)throw new Error(d.detail||'Không đọc được trang');
+  if(!d.open){el.textContent=d.message||'Chưa mở trình duyệt';return}
+  const s=d.structure||{};out.textContent=JSON.stringify(s,null,2);
+  el.textContent='Phân tích xong: '+(s.title||'')+' · '+(s.inputs||[]).length+' trường · '+(s.buttons||[]).length+' nút · '+(s.tabs||[]).length+' tab · '+(s.tables||[]).length+' bảng. Chỉ đọc cấu trúc giao diện; không bấm tìm kiếm, không gửi biểu mẫu, không tải hóa đơn.';
+  out.parentElement.open=true;
+ }catch(e){el.textContent='Lỗi phân tích: '+String(e)}
+}
 async function previewPortalResults(){const el=document.querySelector('#portalMessage');el.textContent='Đang đọc thử bảng hóa đơn đang hiển thị…';try{const r=await fetch('/api/portal/preview-results');const d=await r.json();if(!r.ok)throw new Error(d.detail||'Không đọc được bảng');if(!d.open){el.textContent=d.message||'Chưa mở trình duyệt';return}document.querySelector('#portalInspect').textContent=JSON.stringify(d.preview,null,2);const tables=d.preview?.tables||[];el.textContent='Đã đọc cấu trúc '+tables.length+' bảng. Dòng mẫu chỉ dùng để nhận diện cột và phân trang; chưa tải hoặc lưu hóa đơn.'}catch(e){el.textContent=String(e)}}
