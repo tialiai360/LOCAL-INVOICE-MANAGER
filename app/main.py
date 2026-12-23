@@ -13,7 +13,7 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet
 from .core import *
-from .portal import open_portal, portal_status, close_portal
+from .portal import open_portal, portal_status, close_portal, inspect_portal_page
 
 app=FastAPI(title=APP_NAME,version='0.1.0')
 BASE=Path(__file__).resolve().parent.parent
@@ -269,6 +269,14 @@ async def api_portal_open():
 @app.get('/api/portal/status')
 async def api_portal_status():
     return await portal_status()
+
+
+@app.get('/api/portal/inspect')
+async def api_portal_inspect():
+    try:
+        return await inspect_portal_page()
+    except Exception as exc:
+        raise HTTPException(500,f'Không đọc được cấu trúc trang cổng Thuế: {exc}')
 
 
 @app.post('/api/portal/close')
