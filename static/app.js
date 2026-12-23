@@ -34,3 +34,18 @@ async function inspectPortal(){
  }catch(e){el.textContent='Lỗi phân tích: '+String(e)}
 }
 async function previewPortalResults(){const el=document.querySelector('#portalMessage');el.textContent='Đang đọc thử bảng hóa đơn đang hiển thị…';try{const r=await fetch('/api/portal/preview-results');const d=await r.json();if(!r.ok)throw new Error(d.detail||'Không đọc được bảng');if(!d.open){el.textContent=d.message||'Chưa mở trình duyệt';return}document.querySelector('#portalInspect').textContent=JSON.stringify(d.preview,null,2);const tables=d.preview?.tables||[];el.textContent='Đã đọc cấu trúc '+tables.length+' bảng. Dòng mẫu chỉ dùng để nhận diện cột và phân trang; chưa tải hoặc lưu hóa đơn.'}catch(e){el.textContent=String(e)}}
+
+
+async function searchIncoming(){
+ const from=document.querySelector('#searchFrom')?.value||'',to=document.querySelector('#searchTo')?.value||'';
+ const el=document.querySelector('#portalMessage');
+ if(!from||!to){el.textContent='Vui lòng chọn đủ ngày bắt đầu và ngày kết thúc.';return}
+ el.textContent='Đang điền ngày và tìm hóa đơn mua vào…';
+ try{
+  const params=new URLSearchParams({date_from:from,date_to:to});
+  const r=await fetch('/api/portal/search-incoming?'+params,{method:'POST'});
+  const d=await r.json();
+  if(!r.ok)throw new Error(d.detail||'Không tra cứu được');
+  el.textContent=d.message||(d.ok?'Đã gửi tìm kiếm.':'Không thể tìm kiếm: '+(d.reason||'UNKNOWN'));
+ }catch(e){el.textContent='Lỗi tìm kiếm: '+String(e)}
+}

@@ -389,3 +389,58 @@ async def preview_portal_results() -> dict:
       return {title:document.title, url:location.origin+location.pathname, tables, pageControls};
     }""")
     return {"open": True, "preview": result, "note": "Chỉ đọc tối đa 8 dòng mẫu đang hiển thị trong bảng; không thao tác tra cứu, không đọc mật khẩu/OTP/cookie."}
+
+
+async def fill_incoming_search(page, date_from: str, date_to: str) -> dict:
+    """Điền ngày và bấm Tìm kiếm, chỉ trong form mua vào (form có #nbmst)."""
+    from datetime import date
+    if len(split_date_range(date_from, date_to)) != 1:
+        raise ValueError("Mỗi lượt tra cứu tối đa 3 tháng")
+
+    def fail(reason: str, message: str) -> dict:
+        return {"ok": False, "reason": reason, "message": message}
+
+    seller = page.locator("#nbmst:visible")
+    if not await seller.count():
+        tab = page.get_by_text(re.compile("hóa đơn điện tử mua vào", re.IGNORECASE)).first
+        if await tab.count() and await tab.is_visible():
+            await tab.click()
+            await page.wait_for_timeout(500)
+    if await seller.count() != 1:
+        return fail("FORM_NOT_FOUND", "Không xác định được form mua vào; hãy mở tab tra cứu hóa đơn mua vào.")
+
+    # IDs trùng giữa hai tab, nên mọi thao tác phải nằm trong form chứa #nbmst.
+    form = seller.locator("xpath=ancestor::*[.//input[@placeholder='Chọn thời điểm'] and .//button[contains(., 'Tìm kiếm')]][1]")
+    dates = form.locator('input[placeholder="Chọn thời điểm"]:visible')
+    if await form.locator("#nmmst").count() or await dates.count() != 2:
+        return fail("FORM_AMBIGUOUS", "Cấu trúc form khác dự kiến; chưa bấm tìm kiếm.")
+
+    for index, iso in enumerate((date_from, date_to)):
+        wanted = date.fromisoformat(iso).strftime("%d/%m/%Y")
+        field = dates.nth(index)
+        await field.click()
+        popup = page.locator(".ant-calendar-input:visible, .ant-calendar-picker-container input:visible")
+        await page.wait_for_timeout(300)
+        target = popup.last if await popup.count() else field
+        try:
+            await target.fill(wanted, timeout=4000)
+            await target.press("Enter")
+        except Exception:
+            return fail("DATE_NOT_EDITABLE", "Không nhập được ngày; chưa bấm tìm kiếm.")
+        await page.wait_for_timeout(300)
+        if await field.input_value() != wanted:
+            return fail("DATE_NOT_APPLIED", f"Cổng chưa nhận ngày {wanted}; chưa bấm tìm kiếm.")
+
+    await form.get_by_role("button", name=re.compile(r"^\\s*Tìm kiếm\\s*$")).click()
+    await page.wait_for_timeout(PORTAL_MIN_ACTION_INTERVAL_SECONDS * 1000)
+    return {"ok": True, "message": "Đã bấm Tìm kiếm ở form mua vào. Hãy kiểm tra kết quả trên cổng."}
+
+
+async def search_incoming_invoices(date_from: str, date_to: str) -> dict:
+    if _context is None or not _context.pages:
+        return {"ok": False, "reason": "NO_BROWSER", "message": "Chưa mở phiên trình duyệt cổng Thuế."}
+    page = _context.pages[0]
+    if "hoadondientu.gdt.gov.vn/tra-cuu/" not in page.url:
+        return {"ok": False, "reason": "NOT_SEARCH_PAGE", "message": "Hãy mở trang Tra cứu hóa đơn trước."}
+    async with _lock:
+        return await fill_incoming_search(page, date_from, date_to)
