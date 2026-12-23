@@ -283,7 +283,13 @@ async def inspect_portal_page() -> dict:
         role:el.getAttribute('role') || el.tagName.toLowerCase(), text:cleanText(el),
         ariaLabel:el.getAttribute('aria-label') || '', title:el.getAttribute('title') || ''
       })).filter(x => x.text || x.ariaLabel || x.title);
-      return {title:document.title, url:location.origin + location.pathname, inputs, buttons, tables, links, pagination, tabs, headings, dialogs, clickable};
+      const bodyText = (document.body?.innerText || '').replace(/\\s+/g, ' ').slice(0, 4000);
+      const passwordVisible = Array.from(document.querySelectorAll('input[type=password]')).some(visible);
+      const authMarkers = ['Đăng xuất', 'Tra cứu hóa đơn', 'Thông tin người nộp thuế', 'Tài khoản'];
+      const foundAuthMarkers = authMarkers.filter(x => bodyText.toLocaleLowerCase('vi').includes(x.toLocaleLowerCase('vi')));
+      const loginVisible = bodyText.toLocaleLowerCase('vi').includes('đăng nhập') || passwordVisible;
+      const authState = passwordVisible ? 'LOGIN_FORM' : (foundAuthMarkers.length ? 'LIKELY_AUTHENTICATED' : (loginVisible ? 'LOGIN_PAGE' : 'UNKNOWN'));
+      return {title:document.title, url:location.origin + location.pathname, authState, foundAuthMarkers, inputs, buttons, tables, links, pagination, tabs, headings, dialogs, clickable};
     }""")
     return {"open": True, "structure": structure}
 
