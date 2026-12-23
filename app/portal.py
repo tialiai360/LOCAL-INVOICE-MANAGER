@@ -16,60 +16,54 @@ _lock = asyncio.Lock()
 
 
 async def _dismiss_blocking_notice(page) -> bool:
-    """Close the first-load anti-fraud announcement using its own close control."""
+    """Dismiss the first-load notice by clicking its visible top-right X."""
     pattern = re.compile(r"CỤC THUẾ THÔNG BÁO|Giả mạo ứng dụng ngành Thuế", re.IGNORECASE)
     notice = page.get_by_text(pattern).first
     try:
-        await notice.wait_for(state="visible", timeout=8000)
+        await notice.wait_for(state="visible", timeout=15000)
     except Exception:
         return False
 
-    # The portal's announcement is not guaranteed to use an ARIA dialog.
-    # Find the visible notice text, walk up its overlay ancestors, then click
-    # only a close control contained by that overlay.
-    for _ in range(3):
+    # The close glyph on this portal is rendered as an unlabelled element,
+    # not necessarily a button. Find the notice's large visible panel and
+    # click the X position relative to that panel (as a user would).
+    for _ in range(4):
         try:
-            closed = await page.evaluate("""() => {
+            rect = await page.evaluate("""() => {
               const visible = el => {
                 const r = el.getBoundingClientRect(), s = getComputedStyle(el);
-                return r.width > 0 && r.height > 0 && s.display !== 'none' &&
-                  s.visibility !== 'hidden' && Number(s.opacity || 1) > 0;
+                return r.width > 500 && r.height > 250 &&
+                  s.display !== 'none' && s.visibility !== 'hidden' &&
+                  Number(s.opacity || 1) > 0;
               };
               const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
-              const leaf = [...document.querySelectorAll('body *')].find(el =>
-                visible(el) && el.children.length === 0 &&
+              const matches = [...document.querySelectorAll('body *')].filter(el =>
+                el.children.length === 0 && visible(el) &&
                 /CỤC THUẾ THÔNG BÁO|Giả mạo ứng dụng ngành Thuế/i.test(norm(el.textContent))
               );
-              if (!leaf) return false;
-              let node = leaf;
-              for (let depth = 0; node && depth < 12; depth++, node = node.parentElement) {
+              if (!matches.length) return null;
+              let node = matches[0], panel = null;
+              for (let depth = 0; node && depth < 14; depth++, node = node.parentElement) {
                 const r = node.getBoundingClientRect();
-                if (r.width < 350 || r.height < 150) continue;
-                const controls = [...node.querySelectorAll('button,a,[role=button],[aria-label],[title],[class*=close i]')];
-                const close = controls.find(el => {
-                  if (!visible(el)) return false;
-                  const label = norm((el.getAttribute('aria-label') || '') + ' ' +
-                    (el.getAttribute('title') || '') + ' ' + (el.className || '') + ' ' +
-                    el.textContent);
-                  const cr = el.getBoundingClientRect();
-                  const nearTopRight = cr.right > r.right - 100 && cr.top < r.top + 100;
-                  return /close|đóng|modal-close|dialog-close/i.test(label) ||
-                    (/^(×|✕|x)$/i.test(norm(el.textContent)) && nearTopRight) ||
-                    (nearTopRight && /close/i.test(String(el.className || '')));
-                });
-                if (close) {
-                  close.click();
-                  return true;
+                if (r.width > 700 && r.height > 400 && visible(node)) {
+                  panel = {x:r.x, y:r.y, width:r.width, height:r.height};
+                  break;
                 }
               }
-              return false;
+              return panel;
             }""")
-            if closed:
-                await notice.wait_for(state="hidden", timeout=5000)
+            if not rect:
+                return False
+            # Close X is consistently placed inside the panel's top-right corner.
+            await page.mouse.click(rect["x"] + rect["width"] - 27, rect["y"] + 26)
+            try:
+                await notice.wait_for(state="hidden", timeout=2500)
+                await page.wait_for_timeout(400)
                 return True
+            except Exception:
+                await page.wait_for_timeout(500)
         except Exception:
-            pass
-        await page.wait_for_timeout(500)
+            await page.wait_for_timeout(500)
     return False
 
 
