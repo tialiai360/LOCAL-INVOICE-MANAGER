@@ -49,3 +49,40 @@ async function searchIncoming(){
   el.textContent=d.message||(d.ok?'Đã gửi tìm kiếm.':'Không thể tìm kiếm: '+(d.reason||'UNKNOWN'));
  }catch(e){el.textContent='Lỗi tìm kiếm: '+String(e)}
 }
+
+function vnDate(daysAgo){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Ho_Chi_Minh'}).format(new Date(Date.now()-daysAgo*86400000))}
+for(const id of ['#searchFrom','#searchTo']){const e=document.querySelector(id);if(e&&!e.value)e.value=vnDate(1)}
+
+async function portalCall(url,method='GET'){const r=await fetch(url,{method});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Lỗi kết nối cổng Thuế');return d}
+
+async function autoSearch(){
+ const el=document.querySelector('#portalMessage'),btn=document.querySelector('#autoBtn');
+ if(!el||!btn)return;
+ btn.disabled=true;
+ try{
+  el.textContent='Đang mở cổng Thuế…';
+  await portalCall('/api/portal/open','POST');
+  const deadline=Date.now()+5*60*1000;
+  let ready=false;
+  while(!ready&&Date.now()<deadline){
+   const result=await portalCall('/api/portal/inspect');
+   const s=result.structure;
+   if(!result.open||!s)throw new Error('Cửa sổ cổng Thuế đã đóng hoặc không đọc được trạng thái.');
+   if(s.url&&s.url.includes('/tra-cuu/'))ready=true;
+   else if(s.authState==='LIKELY_AUTHENTICATED'){
+    el.textContent='Đã nhận diện phiên đăng nhập. Đang mở mục Tra cứu hóa đơn…';
+    const nav=await portalCall('/api/portal/navigate-incoming','POST');
+    ready=!!nav.ok;
+    if(!ready)el.textContent=nav.message||'Chưa mở được mục tra cứu; sẽ kiểm tra lại…';
+   }else{
+    el.textContent='Hãy đăng nhập và nhập CAPTCHA trong cửa sổ cổng Thuế. App sẽ tự làm tiếp.';
+   }
+   if(!ready)await new Promise(r=>setTimeout(r,3000));
+  }
+  if(!ready)throw new Error('Quá 5 phút chưa vào được trang tra cứu. Hãy kiểm tra cửa sổ cổng Thuế rồi bấm lại.');
+  await new Promise(r=>setTimeout(r,1200));
+  await searchIncoming();
+ }catch(e){el.textContent='Tự động tra cứu chưa hoàn tất: '+(e.message||String(e))}
+ finally{btn.disabled=false}
+}
+
