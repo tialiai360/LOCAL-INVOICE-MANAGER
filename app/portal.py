@@ -15,11 +15,56 @@ _playwright: Any = None
 _lock = asyncio.Lock()
 
 
+async def _dismiss_blocking_notice(page) -> bool:
+    """Dismiss the first-load tax anti-fraud notice before opening login."""
+    notice_pattern = re.compile(
+        r"CỤC THUẾ THÔNG BÁO|Giả mạo ứng dụng ngành Thuế", re.IGNORECASE
+    )
+    notice = page.get_by_text(notice_pattern).first
+    try:
+        await notice.wait_for(state="visible", timeout=2500)
+    except Exception:
+        return False
+
+    # Restrict close-button discovery to the dialog that contains this notice.
+    for selector in (
+        '[role="dialog"]',
+        '.ant-modal:visible',
+        '.modal:visible',
+        '.el-dialog:visible',
+        '[class*="modal"]:visible',
+    ):
+        try:
+            dialog = page.locator(selector).filter(has=page.get_by_text(notice_pattern)).last
+            if not await dialog.count() or not await dialog.is_visible():
+                continue
+            candidates = [
+                dialog.locator('button[aria-label*="close" i],button[title*="close" i]'),
+                dialog.locator('button[aria-label*="đóng" i],button[title*="đóng" i]'),
+                dialog.locator('button').filter(has_text=re.compile(r"^\\s*[×✕x]\\s*$", re.IGNORECASE)),
+                dialog.locator('[role="button"]').filter(has_text=re.compile(r"^\\s*[×✕x]\\s*$", re.IGNORECASE)),
+            ]
+            for candidate in candidates:
+                try:
+                    if await candidate.count() and await candidate.first.is_visible():
+                        await candidate.first.click(timeout=3000)
+                        await notice.wait_for(state="hidden", timeout=5000)
+                        return True
+                except Exception:
+                    continue
+        except Exception:
+            continue
+    return False
+
+
 async def _show_login_form(page) -> bool:
     """Open and confirm the visible login modal; never fill credentials or CAPTCHA."""
     password = page.locator('input[type="password"]:visible').first
     if await password.count():
         return True
+
+    # Dismiss the blocking first-load anti-fraud notice before clicking login.
+    await _dismiss_blocking_notice(page)
 
     # Prefer the actual navigation link/button. The previous text regex had
     # an over-escaped whitespace pattern and could never match the label.
