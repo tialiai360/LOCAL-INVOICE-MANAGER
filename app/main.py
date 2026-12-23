@@ -44,18 +44,47 @@ def home(request: Request):
         }
     )
 @app.get('/api/invoices')
-def api_invoices(q:str='',status:str='',kind:str='',year:str='',page:int=1,limit:int=50):
+def api_invoices(
+    q:str='',
+    status:str='',
+    kind:str='',
+    year:str='',
+    date_from:str='',
+    date_to:str='',
+    page:int=1,
+    limit:int=50,
+):
     where=[]; args=[]
     if q:
-        where.append('(seller_name LIKE ? OR seller_tax_id LIKE ? OR invoice_number LIKE ? OR invoice_symbol LIKE ?)'); args += [f'%{q}%']*4
-    if status: where.append('payment_status=?'); args.append(status)
-    if kind: where.append('invoice_type=?'); args.append(kind)
-    if year: where.append('issue_date LIKE ?'); args.append(year+'%')
+        where.append('(seller_name LIKE ? OR seller_tax_id LIKE ? OR invoice_number LIKE ? OR invoice_symbol LIKE ?)')
+        args += [f'%{q}%']*4
+    if status:
+        where.append('payment_status=?'); args.append(status)
+    if kind:
+        where.append('invoice_type=?'); args.append(kind)
+    if year:
+        where.append('issue_date LIKE ?'); args.append(year+'%')
+    for label,value in (('Từ ngày',date_from),('Đến ngày',date_to)):
+        if value:
+            try:
+                datetime.strptime(value,'%Y-%m-%d')
+            except ValueError:
+                raise HTTPException(400,f'{label} không hợp lệ; dùng YYYY-MM-DD')
+    if date_from and date_to and date_from>date_to:
+        raise HTTPException(400,'Ngày bắt đầu không được lớn hơn ngày kết thúc')
+    if date_from:
+        where.append('issue_date>=?'); args.append(date_from)
+    if date_to:
+        where.append('issue_date<=?'); args.append(date_to)
     sql='SELECT * FROM invoices'+((' WHERE '+' AND '.join(where)) if where else '')
     with connect() as c:
         total=c.execute('SELECT COUNT(*) FROM ('+sql+')',args).fetchone()[0]
-        rows=c.execute(sql+' ORDER BY issue_date DESC,id DESC LIMIT ? OFFSET ?',args+[min(max(limit,1),200),(max(page,1)-1)*min(max(limit,1),200)]).fetchall()
-    return {'total':total,'page':page,'items':[dict(r) for r in rows]}
+        safe_limit=min(max(limit,1),200)
+        rows=c.execute(
+            sql+' ORDER BY issue_date DESC,id DESC LIMIT ? OFFSET ?',
+            args+[safe_limit,(max(page,1)-1)*safe_limit],
+        ).fetchall()
+    return {'total':total,'page':max(page,1),'items':[dict(r) for r in rows]}
 
 @app.post('/api/import/zip')
 async def import_zip(file:UploadFile=File(...)):
