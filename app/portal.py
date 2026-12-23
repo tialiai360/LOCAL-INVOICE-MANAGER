@@ -16,86 +16,69 @@ _lock = asyncio.Lock()
 
 
 async def _dismiss_blocking_notice(page) -> bool:
-    """Dismiss the portal's first-load announcement with Escape, as users do."""
+    """Send Escape to the active page and verify that the tax notice disappeared."""
     pattern = re.compile(r"CỤC THUẾ THÔNG BÁO|Giả mạo ứng dụng ngành Thuế", re.IGNORECASE)
     notice = page.get_by_text(pattern).first
-    try:
-        await notice.wait_for(state="visible", timeout=15000)
-    except Exception:
-        return False
 
-    # The portal binds Escape to close this announcement. Prefer the native
-    # keyboard interaction over guessing its DOM structure or close position.
-    for _ in range(3):
+    # Do not depend on a specific modal DOM or close icon. The user confirmed
+    # Escape closes this exact first-load notice on the live portal.
+    await page.bring_to_front()
+    for _ in range(4):
         try:
             await page.keyboard.press("Escape")
-            await notice.wait_for(state="hidden", timeout=3000)
+        except Exception:
+            pass
+        try:
+            await notice.wait_for(state="hidden", timeout=1800)
             return True
         except Exception:
-            await page.wait_for_timeout(350)
-
-    # Fallback only if the portal's Escape handler did not dismiss it.
-    try:
-        rect = await page.evaluate("""() => {
-          const visible = el => {
-            const r = el.getBoundingClientRect(), s = getComputedStyle(el);
-            return r.width > 500 && r.height > 250 &&
-              s.display !== 'none' && s.visibility !== 'hidden';
-          };
-          const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
-          const leaf = [...document.querySelectorAll('body *')].find(el =>
-            el.children.length === 0 && visible(el) &&
-            /CỤC THUẾ THÔNG BÁO|Giả mạo ứng dụng ngành Thuế/i.test(norm(el.textContent))
-          );
-          if (!leaf) return null;
-          let node = leaf;
-          for (let depth = 0; node && depth < 14; depth++, node = node.parentElement) {
-            const r = node.getBoundingClientRect();
-            if (r.width > 700 && r.height > 400 && visible(node))
-              return {x:r.x,y:r.y,width:r.width,height:r.height};
-          }
-          return null;
-        }""")
-        if rect:
-            await page.mouse.click(rect["x"] + rect["width"] - 27, rect["y"] + 26)
-            await notice.wait_for(state="hidden", timeout=3000)
-            return True
-    except Exception:
-        pass
+            await page.wait_for_timeout(400)
     return False
 
 
 async def _show_login_form(page) -> bool:
-    """Open and confirm the visible login modal; never fill credentials or CAPTCHA."""
+    """Dismiss the first-load notice and open login using the visible page label."""
+    await page.bring_to_front()
+    try:
+        await page.wait_for_load_state("domcontentloaded", timeout=15000)
+    except Exception:
+        pass
+    await page.wait_for_timeout(1200)
+
     password = page.locator('input[type="password"]:visible').first
     if await password.count():
         return True
 
-    # Dismiss the blocking first-load anti-fraud notice before clicking login.
     await _dismiss_blocking_notice(page)
+    await page.wait_for_timeout(300)
 
-    # Prefer the actual navigation link/button. The previous text regex had
-    # an over-escaped whitespace pattern and could never match the label.
+    # The navigation item may be rendered as a div/span rather than a semantic
+    # link or button. Use the visible exact text as a fallback.
     candidates = [
-        page.get_by_role("link", name="Đăng nhập", exact=True),
-        page.get_by_role("button", name="Đăng nhập", exact=True),
-        page.locator("a,button,[role=button]").filter(
-            has_text=re.compile(r"^\s*Đăng nhập\s*$", re.IGNORECASE)
-        ),
+        page.get_by_role("link", name=re.compile(r"^\\s*Đăng nhập\\s*$", re.IGNORECASE)),
+        page.get_by_role("button", name=re.compile(r"^\\s*Đăng nhập\\s*$", re.IGNORECASE)),
+        page.get_by_text(re.compile(r"^\\s*Đăng nhập\\s*$", re.IGNORECASE), exact=False),
     ]
+    clicked = False
     for locator in candidates:
         try:
-            target = locator.first
-            if await target.count() and await target.is_visible():
-                await target.click(timeout=5000)
+            count = await locator.count()
+            for index in range(min(count, 5)):
+                target = locator.nth(index)
+                if await target.is_visible():
+                    await target.click(timeout=4000)
+                    clicked = True
+                    break
+            if clicked:
                 break
         except Exception:
             continue
 
     try:
-        await password.wait_for(state="visible", timeout=10000)
+        await password.wait_for(state="visible", timeout=12000)
         return True
     except Exception:
+        # Return false explicitly; caller/UI must not report login as ready.
         return False
 
 
