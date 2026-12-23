@@ -110,7 +110,7 @@ def split_date_range(date_from: str, date_to: str, max_months: int = 3) -> list[
     cursor = start
     while cursor <= end:
         exclusive_limit = add_months(cursor, max_months)
-        chunk_end = min(end, exclusive_limit.fromordinal(exclusive_limit.toordinal() - 1))
+        chunk_end = min(end, date.fromordinal(exclusive_limit.toordinal() - 1))
         chunks.append((cursor.isoformat(), chunk_end.isoformat()))
         cursor = date.fromordinal(chunk_end.toordinal() + 1)
     return chunks
