@@ -225,7 +225,21 @@ async def inspect_portal_page() -> dict:
         return {text: cleanText(el), path: u.pathname};
       }).filter(x => x.text || x.path);
       const pagination = Array.from(document.querySelectorAll('[class*=page i],[class*=pagination i],[aria-label*=page i],[aria-label*=trang i]')).filter(visible).slice(0,40).map(cleanText).filter(Boolean);
-      return {title:document.title, url:location.origin + location.pathname, inputs, buttons, tables, links, pagination};
+      const tabs = Array.from(document.querySelectorAll('[role=tab],[role=tablist] button,[role=tablist] a,[aria-selected]')).filter(visible).slice(0,80).map(el => ({
+        role:el.getAttribute('role') || '', text:cleanText(el),
+        selected:el.getAttribute('aria-selected'), disabled:!!el.disabled
+      })).filter(x => x.text);
+      const headings = Array.from(document.querySelectorAll('h1,h2,h3,h4,[role=heading]')).filter(visible).slice(0,80).map(el => ({
+        level:el.tagName.toLowerCase(), text:cleanText(el)
+      })).filter(x => x.text);
+      const dialogs = Array.from(document.querySelectorAll('[role=dialog],[aria-modal=true]')).filter(visible).slice(0,20).map(el => ({
+        text:cleanText(el).slice(0,300), label:el.getAttribute('aria-label') || ''
+      }));
+      const clickable = Array.from(document.querySelectorAll('[role=button],[role=menuitem],[role=tab],summary')).filter(visible).slice(0,120).map(el => ({
+        role:el.getAttribute('role') || el.tagName.toLowerCase(), text:cleanText(el),
+        ariaLabel:el.getAttribute('aria-label') || '', title:el.getAttribute('title') || ''
+      })).filter(x => x.text || x.ariaLabel || x.title);
+      return {title:document.title, url:location.origin + location.pathname, inputs, buttons, tables, links, pagination, tabs, headings, dialogs, clickable};
     }""")
     return {"open": True, "structure": structure}
 
