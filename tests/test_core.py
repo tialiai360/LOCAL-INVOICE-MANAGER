@@ -107,3 +107,25 @@ def test_money_parses_vietnamese_grouping() -> None:
     assert core.money("1.234.567") == 1_234_567
     assert core.money("1.234.567,89") == 1_234_568
     assert core.money(None) is None
+
+def test_zip_rejects_path_traversal_before_import(
+    isolated_store: Path, tmp_path: Path
+) -> None:
+    archive = tmp_path / "unsafe.zip"
+    with zipfile.ZipFile(archive, "w") as handle:
+        handle.writestr("../invoice.xml", SAMPLE_XML)
+    with pytest.raises(ValueError, match="Đường dẫn không an toàn"):
+        core.ingest_zip(archive)
+    assert core.invoice_totals()["total"] == 0
+
+
+def test_zip_rejects_duplicate_flattened_names(
+    isolated_store: Path, tmp_path: Path
+) -> None:
+    archive = tmp_path / "ambiguous.zip"
+    with zipfile.ZipFile(archive, "w") as handle:
+        handle.writestr("first/invoice.xml", SAMPLE_XML)
+        handle.writestr("second/invoice.xml", SAMPLE_XML)
+    with pytest.raises(ValueError, match="trùng tên"):
+        core.ingest_zip(archive)
+    assert core.invoice_totals()["total"] == 0
