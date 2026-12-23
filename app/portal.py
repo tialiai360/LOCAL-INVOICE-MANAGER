@@ -56,8 +56,8 @@ async def _show_login_form(page) -> bool:
     # link or button. Use the visible exact text as a fallback.
     candidates = [
         page.get_by_role("link", name=re.compile(r"^\s*Đăng nhập\s*$", re.IGNORECASE)),
-        page.get_by_role("button", name=re.compile(r"^\\s*Đăng nhập\\s*$", re.IGNORECASE)),
-        page.get_by_text(re.compile(r"^\\s*Đăng nhập\\s*$", re.IGNORECASE), exact=False),
+        page.get_by_role("button", name=re.compile(r"^\s*Đăng nhập\s*$", re.IGNORECASE)),
+        page.get_by_text(re.compile(r"^\s*Đăng nhập\s*$", re.IGNORECASE), exact=False),
     ]
     for locator in candidates:
         try:
