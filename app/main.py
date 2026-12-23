@@ -20,7 +20,6 @@ app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
 templates=Jinja2Templates(directory=BASE/'templates')
 init_db()
 
-@app.get('/',response_class=HTMLResponse)
 @app.get('/', response_class=HTMLResponse)
 def home(request: Request):
     with connect() as c:
