@@ -132,33 +132,103 @@ def upsert_invoice(fields, source='MANUAL'):
         return cur.lastrowid,True
 
 def ingest_zip(zip_path: Path):
-    ensure_dirs(); results=[]
-    with zipfile.ZipFile(zip_path) as z:
-        names=z.namelist()
-        xmls=[n for n in names if n.lower().endswith('.xml') and not n.endswith('/')]
-        if not xmls: raise ValueError('ZIP không chứa file XML')
-        for name in xmls:
-            data=z.read(name); fields=parse_invoice_xml(data)
+    """Import invoice XML files from a ZIP without extracting unsafe or ambiguous paths."""
+    ensure_dirs()
+    zip_path = Path(zip_path)
+    if not zip_path.is_file():
+        raise ValueError('Không tìm thấy file ZIP')
+
+    max_members = 500
+    max_uncompressed = 100 * 1024 * 1024
+    results = []
+
+    with zipfile.ZipFile(zip_path) as archive:
+        infos = [info for info in archive.infolist() if not info.is_dir()]
+        if not infos:
+            raise ValueError('ZIP không chứa dữ liệu')
+        if len(infos) > max_members:
+            raise ValueError('ZIP có quá nhiều file; vượt giới hạn an toàn')
+
+        total_size = sum(info.file_size for info in infos)
+        if total_size > max_uncompressed:
+            raise ValueError('Dung lượng giải nén vượt giới hạn 100 MB')
+
+        basenames = [Path(info.filename.replace('\\\\', '/')).name.casefold() for info in infos]
+        if len(basenames) != len(set(basenames)):
+            raise ValueError('ZIP có các file trùng tên sau khi giải nén; từ chối để tránh ghi nhầm XML')
+
+        for info in infos:
+            normalized = info.filename.replace('\\\\', '/')
+            parts = normalized.split('/')
+            if normalized.startswith('/') or any(part in ('..', '') for part in parts):
+                raise ValueError(f'Đường dẫn không an toàn trong ZIP: {info.filename}')
+            if len(normalized) >= 2 and normalized[1] == ':':
+                raise ValueError(f'Đường dẫn ổ đĩa không hợp lệ trong ZIP: {info.filename}')
+
+        xml_infos = [info for info in infos if info.filename.lower().endswith('.xml')]
+        if not xml_infos:
+            raise ValueError('ZIP không chứa file XML')
+
+        # Validate every XML before creating/updating any invoice record.
+        parsed = []
+        for info in xml_infos:
+            data = archive.read(info)
+            fields = parse_invoice_xml(data)
             if not fields.get('seller_tax_id') or not fields.get('invoice_number'):
-                raise ValueError(f'XML thiếu trường nhận diện: {name}')
-            iid,is_new=upsert_invoice(fields,'ZIP_IMPORT')
-            row=None
-            with connect() as c: row=c.execute('SELECT * FROM invoices WHERE id=?',(iid,)).fetchone()
-            folder=INVOICE_DIR/(fields.get('issue_date','UNKNOWN')[:4] or 'UNKNOWN')/(fields.get('issue_date','UNKNOWN')[5:7] or 'UNKNOWN')/(f"{safe_name(fields.get('seller_tax_id'))}_{safe_name(fields.get('issue_date'))}_{safe_name(fields.get('invoice_symbol'))}_{safe_name(fields.get('invoice_number'))}")
-            working=folder/'01_WORKING'; working.mkdir(parents=True,exist_ok=True)
-            # Preserve original ZIP exactly; copy-only policy applies to source files.
-            zip_dest=working/'original_download.zip'
-            if not zip_dest.exists(): shutil.copy2(zip_path,zip_dest)
-            extracted=working/'extracted'; extracted.mkdir(exist_ok=True)
-            for member in names:
-                if member.endswith('/') or member.startswith('/') or '..' in Path(member).parts: continue
-                out=extracted/Path(member).name
-                if not out.exists(): out.write_bytes(z.read(member))
-            xml_dest=extracted/Path(name).name
+                raise ValueError(f'XML thiếu trường nhận diện: {info.filename}')
+            parsed.append((info, data, fields))
+
+        zip_hash = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+        for info, data, fields in parsed:
+            iid, is_new = upsert_invoice(fields, 'ZIP_IMPORT')
+            folder = (
+                INVOICE_DIR
+                / (fields.get('issue_date', 'UNKNOWN')[:4] or 'UNKNOWN')
+                / (fields.get('issue_date', 'UNKNOWN')[5:7] or 'UNKNOWN')
+                / (
+                    f"{safe_name(fields.get('seller_tax_id'))}_"
+                    f"{safe_name(fields.get('issue_date'))}_"
+                    f"{safe_name(fields.get('invoice_symbol'))}_"
+                    f"{safe_name(fields.get('invoice_number'))}"
+                )
+            )
+            working = folder / '01_WORKING'
+            working.mkdir(parents=True, exist_ok=True)
+
+            # Keep every distinct source ZIP; never silently replace an earlier download.
+            source_dir = working / 'source'
+            source_dir.mkdir(exist_ok=True)
+            zip_dest = source_dir / f'{zip_hash}.zip'
+            if not zip_dest.exists():
+                shutil.copy2(zip_path, zip_dest)
+
+            extracted = working / 'extracted'
+            extracted.mkdir(exist_ok=True)
+            for member in infos:
+                target = extracted / Path(member.filename.replace('\\\\', '/')).name
+                if not target.exists():
+                    target.write_bytes(archive.read(member))
+
+            xml_dest = extracted / Path(info.filename.replace('\\\\', '/')).name
             with connect() as c:
-                c.execute('UPDATE invoices SET zip_path=?,xml_path=?,working_status=?,updated_at=? WHERE id=?',(str(zip_dest),str(xml_dest),'WORKING',datetime.now().isoformat(timespec='seconds'),iid))
-            log('ZIP_IMPORT',f'Imported {zip_path.name}; XML={name}; new={is_new}',iid)
-            results.append({'invoice_id':iid,'new':is_new,'fields':fields,'folder':str(folder)})
+                c.execute(
+                    'UPDATE invoices SET zip_path=?,xml_path=?,working_status=?,updated_at=? WHERE id=?',
+                    (
+                        str(zip_dest),
+                        str(xml_dest),
+                        'WORKING',
+                        datetime.now().isoformat(timespec='seconds'),
+                        iid,
+                    ),
+                )
+            log(
+                'ZIP_IMPORT',
+                f'Imported {zip_path.name}; XML={info.filename}; SHA256={zip_hash}; new={is_new}',
+                iid,
+            )
+            results.append(
+                {'invoice_id': iid, 'new': is_new, 'fields': fields, 'folder': str(folder)}
+            )
     return results
 
 def invoice_totals():
