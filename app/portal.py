@@ -16,44 +16,60 @@ _lock = asyncio.Lock()
 
 
 async def _dismiss_blocking_notice(page) -> bool:
-    """Dismiss the first-load tax anti-fraud notice before opening login."""
-    notice_pattern = re.compile(
-        r"CỤC THUẾ THÔNG BÁO|Giả mạo ứng dụng ngành Thuế", re.IGNORECASE
-    )
-    notice = page.get_by_text(notice_pattern).first
+    """Close the first-load anti-fraud announcement using its own close control."""
+    pattern = re.compile(r"CỤC THUẾ THÔNG BÁO|Giả mạo ứng dụng ngành Thuế", re.IGNORECASE)
+    notice = page.get_by_text(pattern).first
     try:
-        await notice.wait_for(state="visible", timeout=2500)
+        await notice.wait_for(state="visible", timeout=8000)
     except Exception:
         return False
 
-    # Restrict close-button discovery to the dialog that contains this notice.
-    for selector in (
-        '[role="dialog"]',
-        '.ant-modal:visible',
-        '.modal:visible',
-        '.el-dialog:visible',
-        '[class*="modal"]:visible',
-    ):
+    # The portal's announcement is not guaranteed to use an ARIA dialog.
+    # Find the visible notice text, walk up its overlay ancestors, then click
+    # only a close control contained by that overlay.
+    for _ in range(3):
         try:
-            dialog = page.locator(selector).filter(has=page.get_by_text(notice_pattern)).last
-            if not await dialog.count() or not await dialog.is_visible():
-                continue
-            candidates = [
-                dialog.locator('button[aria-label*="close" i],button[title*="close" i]'),
-                dialog.locator('button[aria-label*="đóng" i],button[title*="đóng" i]'),
-                dialog.locator('button').filter(has_text=re.compile(r"^\\s*[×✕x]\\s*$", re.IGNORECASE)),
-                dialog.locator('[role="button"]').filter(has_text=re.compile(r"^\\s*[×✕x]\\s*$", re.IGNORECASE)),
-            ]
-            for candidate in candidates:
-                try:
-                    if await candidate.count() and await candidate.first.is_visible():
-                        await candidate.first.click(timeout=3000)
-                        await notice.wait_for(state="hidden", timeout=5000)
-                        return True
-                except Exception:
-                    continue
+            closed = await page.evaluate("""() => {
+              const visible = el => {
+                const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+                return r.width > 0 && r.height > 0 && s.display !== 'none' &&
+                  s.visibility !== 'hidden' && Number(s.opacity || 1) > 0;
+              };
+              const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
+              const leaf = [...document.querySelectorAll('body *')].find(el =>
+                visible(el) && el.children.length === 0 &&
+                /CỤC THUẾ THÔNG BÁO|Giả mạo ứng dụng ngành Thuế/i.test(norm(el.textContent))
+              );
+              if (!leaf) return false;
+              let node = leaf;
+              for (let depth = 0; node && depth < 12; depth++, node = node.parentElement) {
+                const r = node.getBoundingClientRect();
+                if (r.width < 350 || r.height < 150) continue;
+                const controls = [...node.querySelectorAll('button,a,[role=button],[aria-label],[title],[class*=close i]')];
+                const close = controls.find(el => {
+                  if (!visible(el)) return false;
+                  const label = norm((el.getAttribute('aria-label') || '') + ' ' +
+                    (el.getAttribute('title') || '') + ' ' + (el.className || '') + ' ' +
+                    el.textContent);
+                  const cr = el.getBoundingClientRect();
+                  const nearTopRight = cr.right > r.right - 100 && cr.top < r.top + 100;
+                  return /close|đóng|modal-close|dialog-close/i.test(label) ||
+                    (/^(×|✕|x)$/i.test(norm(el.textContent)) && nearTopRight) ||
+                    (nearTopRight && /close/i.test(String(el.className || '')));
+                });
+                if (close) {
+                  close.click();
+                  return true;
+                }
+              }
+              return false;
+            }""")
+            if closed:
+                await notice.wait_for(state="hidden", timeout=5000)
+                return True
         except Exception:
-            continue
+            pass
+        await page.wait_for_timeout(500)
     return False
 
 
