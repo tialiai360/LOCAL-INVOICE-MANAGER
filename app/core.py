@@ -157,12 +157,12 @@ def ingest_zip(zip_path: Path):
         if total_size > max_uncompressed:
             raise ValueError('Dung lượng giải nén vượt giới hạn 100 MB')
 
-        basenames = [Path(info.filename.replace('\\\\', '/')).name.casefold() for info in infos]
+        basenames = [Path(info.filename.replace('\\', '/')).name.casefold() for info in infos]
         if len(basenames) != len(set(basenames)):
             raise ValueError('ZIP có các file trùng tên sau khi giải nén; từ chối để tránh ghi nhầm XML')
 
         for info in infos:
-            normalized = info.filename.replace('\\\\', '/')
+            normalized = info.filename.replace('\\', '/')
             parts = normalized.split('/')
             if normalized.startswith('/') or any(part in ('..', '') for part in parts):
                 raise ValueError(f'Đường dẫn không an toàn trong ZIP: {info.filename}')
@@ -209,11 +209,11 @@ def ingest_zip(zip_path: Path):
             extracted = working / 'extracted'
             extracted.mkdir(exist_ok=True)
             for member in infos:
-                target = extracted / Path(member.filename.replace('\\\\', '/')).name
+                target = extracted / Path(member.filename.replace('\\', '/')).name
                 if not target.exists():
                     target.write_bytes(archive.read(member))
 
-            xml_dest = extracted / Path(info.filename.replace('\\\\', '/')).name
+            xml_dest = extracted / Path(info.filename.replace('\\', '/')).name
             with connect() as c:
                 c.execute(
                     'UPDATE invoices SET zip_path=?,xml_path=?,working_status=?,updated_at=? WHERE id=?',
