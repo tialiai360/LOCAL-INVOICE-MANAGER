@@ -73,3 +73,33 @@ async def close_portal() -> dict:
             await _playwright.stop()
             _playwright = None
     return {"open": False, "profile_preserved": True}
+
+
+async def inspect_portal_page() -> dict:
+    """Return UI structure only; never collect input values, cookies, or invoice contents."""
+    if _context is None:
+        return {"open": False, "message": "Chưa mở trình duyệt cổng Thuế."}
+    pages = _context.pages
+    if not pages:
+        return {"open": False, "message": "Không còn tab cổng Thuế đang mở."}
+    page = pages[0]
+    structure = await page.evaluate("""() => ({
+      title: document.title,
+      url: location.href,
+      inputs: Array.from(document.querySelectorAll('input,select,textarea')).slice(0,80).map(el => ({
+        tag: el.tagName.toLowerCase(),
+        type: el.getAttribute('type') || '',
+        name: el.getAttribute('name') || '',
+        id: el.id || '',
+        placeholder: el.getAttribute('placeholder') || '',
+        ariaLabel: el.getAttribute('aria-label') || ''
+      })),
+      buttons: Array.from(document.querySelectorAll('button,[role=button]')).slice(0,100).map(el =>
+        (el.innerText || el.getAttribute('aria-label') || '').trim().slice(0,120)
+      ).filter(Boolean),
+      links: Array.from(document.querySelectorAll('a[href]')).slice(0,100).map(el => ({
+        text: (el.innerText || '').trim().slice(0,100),
+        href: el.getAttribute('href') || ''
+      }))
+    })""")
+    return {"open": True, "structure": structure}
