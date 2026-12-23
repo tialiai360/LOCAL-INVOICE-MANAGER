@@ -16,7 +16,7 @@ _lock = asyncio.Lock()
 
 
 async def _dismiss_blocking_notice(page) -> bool:
-    """Dismiss the first-load notice by clicking its visible top-right X."""
+    """Dismiss the portal's first-load announcement with Escape, as users do."""
     pattern = re.compile(r"CỤC THUẾ THÔNG BÁO|Giả mạo ứng dụng ngành Thuế", re.IGNORECASE)
     notice = page.get_by_text(pattern).first
     try:
@@ -24,46 +24,44 @@ async def _dismiss_blocking_notice(page) -> bool:
     except Exception:
         return False
 
-    # The close glyph on this portal is rendered as an unlabelled element,
-    # not necessarily a button. Find the notice's large visible panel and
-    # click the X position relative to that panel (as a user would).
-    for _ in range(4):
+    # The portal binds Escape to close this announcement. Prefer the native
+    # keyboard interaction over guessing its DOM structure or close position.
+    for _ in range(3):
         try:
-            rect = await page.evaluate("""() => {
-              const visible = el => {
-                const r = el.getBoundingClientRect(), s = getComputedStyle(el);
-                return r.width > 500 && r.height > 250 &&
-                  s.display !== 'none' && s.visibility !== 'hidden' &&
-                  Number(s.opacity || 1) > 0;
-              };
-              const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
-              const matches = [...document.querySelectorAll('body *')].filter(el =>
-                el.children.length === 0 && visible(el) &&
-                /CỤC THUẾ THÔNG BÁO|Giả mạo ứng dụng ngành Thuế/i.test(norm(el.textContent))
-              );
-              if (!matches.length) return null;
-              let node = matches[0], panel = null;
-              for (let depth = 0; node && depth < 14; depth++, node = node.parentElement) {
-                const r = node.getBoundingClientRect();
-                if (r.width > 700 && r.height > 400 && visible(node)) {
-                  panel = {x:r.x, y:r.y, width:r.width, height:r.height};
-                  break;
-                }
-              }
-              return panel;
-            }""")
-            if not rect:
-                return False
-            # Close X is consistently placed inside the panel's top-right corner.
-            await page.mouse.click(rect["x"] + rect["width"] - 27, rect["y"] + 26)
-            try:
-                await notice.wait_for(state="hidden", timeout=2500)
-                await page.wait_for_timeout(400)
-                return True
-            except Exception:
-                await page.wait_for_timeout(500)
+            await page.keyboard.press("Escape")
+            await notice.wait_for(state="hidden", timeout=3000)
+            return True
         except Exception:
-            await page.wait_for_timeout(500)
+            await page.wait_for_timeout(350)
+
+    # Fallback only if the portal's Escape handler did not dismiss it.
+    try:
+        rect = await page.evaluate("""() => {
+          const visible = el => {
+            const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+            return r.width > 500 && r.height > 250 &&
+              s.display !== 'none' && s.visibility !== 'hidden';
+          };
+          const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
+          const leaf = [...document.querySelectorAll('body *')].find(el =>
+            el.children.length === 0 && visible(el) &&
+            /CỤC THUẾ THÔNG BÁO|Giả mạo ứng dụng ngành Thuế/i.test(norm(el.textContent))
+          );
+          if (!leaf) return null;
+          let node = leaf;
+          for (let depth = 0; node && depth < 14; depth++, node = node.parentElement) {
+            const r = node.getBoundingClientRect();
+            if (r.width > 700 && r.height > 400 && visible(node))
+              return {x:r.x,y:r.y,width:r.width,height:r.height};
+          }
+          return null;
+        }""")
+        if rect:
+            await page.mouse.click(rect["x"] + rect["width"] - 27, rect["y"] + 26)
+            await notice.wait_for(state="hidden", timeout=3000)
+            return True
+    except Exception:
+        pass
     return False
 
 
