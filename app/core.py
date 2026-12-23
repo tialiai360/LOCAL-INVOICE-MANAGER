@@ -57,6 +57,10 @@ CREATE TABLE IF NOT EXISTS audit_log (
  id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, action TEXT NOT NULL,
  invoice_id INTEGER, detail TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS payment_import_files (
+ sha256 TEXT PRIMARY KEY, batch_id TEXT NOT NULL, source_file TEXT NOT NULL,
+ imported_at TEXT NOT NULL, row_count INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 '''
 
