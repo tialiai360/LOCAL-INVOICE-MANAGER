@@ -55,7 +55,7 @@ async def _show_login_form(page) -> bool:
     # The navigation item may be rendered as a div/span rather than a semantic
     # link or button. Use the visible exact text as a fallback.
     candidates = [
-        page.get_by_role("link", name=re.compile(r"^\\s*Đăng nhập\\s*$", re.IGNORECASE)),
+        page.get_by_role("link", name=re.compile(r"^\s*Đăng nhập\s*$", re.IGNORECASE)),
         page.get_by_role("button", name=re.compile(r"^\\s*Đăng nhập\\s*$", re.IGNORECASE)),
         page.get_by_text(re.compile(r"^\\s*Đăng nhập\\s*$", re.IGNORECASE), exact=False),
     ]
@@ -80,6 +80,52 @@ async def _show_login_form(page) -> bool:
     except Exception:
         # Return false explicitly; caller/UI must not report login as ready.
         return False
+
+
+def split_date_range(date_from: str, date_to: str, max_months: int = 3) -> list[tuple[str, str]]:
+    """Split an inclusive ISO date range into calendar-month-safe chunks.
+
+    This is a local planning helper only. It does not contact the tax portal.
+    """
+    from datetime import date
+    if max_months < 1:
+        raise ValueError("max_months phải lớn hơn 0")
+    try:
+        start = date.fromisoformat(date_from)
+        end = date.fromisoformat(date_to)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Ngày phải có định dạng YYYY-MM-DD") from exc
+    if start > end:
+        raise ValueError("Ngày bắt đầu không được lớn hơn ngày kết thúc")
+
+    def add_months(value: date, months: int) -> date:
+        month_index = value.year * 12 + value.month - 1 + months
+        year, month0 = divmod(month_index, 12)
+        month = month0 + 1
+        import calendar
+        day = min(value.day, calendar.monthrange(year, month)[1])
+        return date(year, month, day)
+
+    chunks = []
+    cursor = start
+    while cursor <= end:
+        exclusive_limit = add_months(cursor, max_months)
+        chunk_end = min(end, exclusive_limit.fromordinal(exclusive_limit.toordinal() - 1))
+        chunks.append((cursor.isoformat(), chunk_end.isoformat()))
+        cursor = date.fromordinal(chunk_end.toordinal() + 1)
+    return chunks
+
+
+def classify_invoice_view_labels(labels: list[str]) -> dict:
+    """Classify visible portal tab labels without triggering any portal action."""
+    normalized = [" ".join(str(label).casefold().split()) for label in labels]
+    regular = next((x for x in labels if "hóa đơn điện tử" in " ".join(str(x).casefold().split())), None)
+    pos = next((x for x in labels if "máy tính tiền" in " ".join(str(x).casefold().split())), None)
+    return {
+        "regular_e_invoice_tab": regular,
+        "pos_invoice_tab": pos,
+        "unrecognized": [x for x in labels if x not in (regular, pos)],
+    }
 
 
 async def _dispose_browser() -> None:
