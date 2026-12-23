@@ -76,30 +76,54 @@ async def close_portal() -> dict:
 
 
 async def inspect_portal_page() -> dict:
-    """Return UI structure only; never collect input values, cookies, or invoice contents."""
+    """Inspect visible page controls and table structure without reading user data."""
     if _context is None:
         return {"open": False, "message": "Chưa mở trình duyệt cổng Thuế."}
     pages = _context.pages
     if not pages:
         return {"open": False, "message": "Không còn tab cổng Thuế đang mở."}
     page = pages[0]
-    structure = await page.evaluate("""() => ({
-      title: document.title,
-      url: location.href,
-      inputs: Array.from(document.querySelectorAll('input,select,textarea')).slice(0,80).map(el => ({
+    structure = await page.evaluate("""() => {
+      const visible = el => {
+        const r = el.getBoundingClientRect();
+        const s = getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+      };
+      const cleanText = el => (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim().replace(/\\s+/g, ' ').slice(0, 180);
+      const labelFor = el => {
+        const labels = Array.from(el.labels || []).map(x => cleanText(x)).filter(Boolean);
+        if (labels.length) return labels.join(' | ');
+        const parent = el.closest('label');
+        return parent ? cleanText(parent) : '';
+      };
+      const inputs = Array.from(document.querySelectorAll('input,select,textarea')).filter(visible).slice(0,100).map((el, index) => ({
+        index,
         tag: el.tagName.toLowerCase(),
         type: el.getAttribute('type') || '',
-        name: el.getAttribute('name') || '',
         id: el.id || '',
+        name: el.getAttribute('name') || '',
         placeholder: el.getAttribute('placeholder') || '',
-        ariaLabel: el.getAttribute('aria-label') || ''
-      })),
-      buttons: Array.from(document.querySelectorAll('button,[role=button]')).slice(0,100).map(el =>
-        (el.innerText || el.getAttribute('aria-label') || '').trim().slice(0,120)
-      ).filter(Boolean),
-      links: Array.from(document.querySelectorAll('a[href]')).slice(0,100).map(el => ({
-        text: (el.innerText || '').trim().slice(0,100),
-        href: el.getAttribute('href') || ''
-      }))
-    })""")
+        ariaLabel: el.getAttribute('aria-label') || '',
+        label: labelFor(el),
+        role: el.getAttribute('role') || '',
+        options: el.tagName === 'SELECT' ? Array.from(el.options).slice(0,50).map(o => ({text:(o.textContent || '').trim().slice(0,100), value:o.value})) : undefined
+      }));
+      const buttons = Array.from(document.querySelectorAll('button,[role=button],input[type=button],input[type=submit]')).filter(visible).slice(0,150).map((el,index) => ({
+        index, text: cleanText(el), title: el.getAttribute('title') || '',
+        ariaLabel: el.getAttribute('aria-label') || '',
+        type: el.getAttribute('type') || '',
+        disabled: !!el.disabled
+      })).filter(x => x.text || x.title || x.ariaLabel);
+      const tables = Array.from(document.querySelectorAll('table,[role=grid]')).filter(visible).slice(0,20).map((el,index) => ({
+        index,
+        headers: Array.from(el.querySelectorAll('thead th,[role=columnheader]')).slice(0,60).map(x => cleanText(x)).filter(Boolean),
+        rowCount: el.querySelectorAll('tbody tr,[role=row]').length
+      }));
+      const links = Array.from(document.querySelectorAll('a[href]')).filter(visible).slice(0,100).map(el => {
+        const u = new URL(el.href, location.href);
+        return {text: cleanText(el), path: u.pathname};
+      }).filter(x => x.text || x.path);
+      const pagination = Array.from(document.querySelectorAll('[class*=page i],[class*=pagination i],[aria-label*=page i],[aria-label*=trang i]')).filter(visible).slice(0,40).map(cleanText).filter(Boolean);
+      return {title:document.title, url:location.origin + location.pathname, inputs, buttons, tables, links, pagination};
+    }""")
     return {"open": True, "structure": structure}
