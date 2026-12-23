@@ -1,0 +1,3 @@
+Local Invoice Manager
+Version: 0.1.0
+Channel: Foundation MVP
