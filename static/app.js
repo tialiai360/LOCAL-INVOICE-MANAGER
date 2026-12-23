@@ -29,7 +29,7 @@ async function inspectPortal(){
   if(!r.ok)throw new Error(d.detail||'Không đọc được trang');
   if(!d.open){el.textContent=d.message||'Chưa mở trình duyệt';return}
   const s=d.structure||{};out.textContent=JSON.stringify(s,null,2);
-  el.textContent='Phân tích xong: '+(s.title||'')+' · '+(s.inputs||[]).length+' trường · '+(s.buttons||[]).length+' nút · '+(s.tabs||[]).length+' tab · '+(s.tables||[]).length+' bảng. Chỉ đọc cấu trúc giao diện; không bấm tìm kiếm, không gửi biểu mẫu, không tải hóa đơn.';
+  el.textContent='Phân tích xong: '+(s.title||'')+' · trạng thái '+(s.authState||'UNKNOWN')+' · '+(s.inputs||[]).length+' trường · '+(s.buttons||[]).length+' nút · '+(s.tabs||[]).length+' tab · '+(s.tables||[]).length+' bảng. Chỉ đọc cấu trúc giao diện; không bấm tìm kiếm, không gửi biểu mẫu, không tải hóa đơn.';
   out.parentElement.open=true;
  }catch(e){el.textContent='Lỗi phân tích: '+String(e)}
 }
