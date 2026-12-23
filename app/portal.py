@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 from typing import Any
 
@@ -14,15 +15,51 @@ _playwright: Any = None
 _lock = asyncio.Lock()
 
 
+async def _show_login_form(page) -> bool:
+    """Open the portal login panel without entering credentials or CAPTCHA."""
+    password_field = page.locator('input[type="password"]:visible').first
+    if await password_field.count():
+        return True
+
+    # The tax portal exposes login from its public landing page. Prefer the
+    # exact visible label and avoid clicking unrelated navigation controls.
+    login = page.get_by_text(re.compile(r"^\\s*Đăng nhập\\s*$", re.IGNORECASE)).first
+    try:
+        await login.wait_for(state="visible", timeout=5000)
+        await login.click(timeout=5000)
+        await page.wait_for_timeout(700)
+    except Exception:
+        return False
+
+    try:
+        await page.locator('input[type="password"]:visible').first.wait_for(
+            state="visible", timeout=5000
+        )
+        return True
+    except Exception:
+        # Some portal versions render the login panel in a delayed modal.
+        return False
+
+
 async def open_portal() -> dict:
-    """Open a visible, persistent browser. Login and CAPTCHA remain user-controlled."""
+    """Open a persistent portal session directly at its login form."""
     global _context, _playwright
     async with _lock:
+        reused = False
         if _context is not None:
             try:
                 pages = _context.pages
                 if pages:
-                    return {"open": True, "url": pages[0].url, "reused": True}
+                    page = pages[0]
+                    reused = True
+                    if "hoadondientu.gdt.gov.vn" not in page.url:
+                        await page.goto(PORTAL_URL, wait_until="domcontentloaded", timeout=60000)
+                    login_ready = await _show_login_form(page)
+                    return {
+                        "open": True, "url": page.url, "reused": True,
+                        "login_form": login_ready,
+                        "message": "Đã mở biểu mẫu đăng nhập." if login_ready else "Phiên cổng đang mở; nếu đã đăng nhập, tiếp tục sử dụng phiên hiện tại."
+                    }
             except Exception:
                 _context = None
         profile = CONFIG_DIR / "browser_profile"
@@ -38,7 +75,12 @@ async def open_portal() -> dict:
             )
             page = _context.pages[0] if _context.pages else await _context.new_page()
             await page.goto(PORTAL_URL, wait_until="domcontentloaded", timeout=60000)
-            return {"open": True, "url": page.url, "reused": False}
+            login_ready = await _show_login_form(page)
+            return {
+                "open": True, "url": page.url, "reused": False,
+                "login_form": login_ready,
+                "message": "Đã mở biểu mẫu đăng nhập." if login_ready else "Đã mở cổng Thuế; không nhận diện được biểu mẫu đăng nhập tự động."
+            }
         except Exception:
             if _context is not None:
                 await _context.close()
