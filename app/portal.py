@@ -10,6 +10,12 @@ from playwright.async_api import BrowserContext, async_playwright
 from .core import CONFIG_DIR
 
 PORTAL_URL = "https://hoadondientu.gdt.gov.vn/"
+INVOICE_QUERY_CATEGORIES = (
+    "Đã cấp mã hóa đơn",
+    "Tổng cục Thuế đã nhận không mã",
+    "Tổng cục Thuế đã nhận hóa đơn có mã khởi tạo từ máy tính tiền",
+)
+PORTAL_MIN_ACTION_INTERVAL_SECONDS = 2.0
 _context: BrowserContext | None = None
 _playwright: Any = None
 _lock = asyncio.Lock()
@@ -113,6 +119,20 @@ def split_date_range(date_from: str, date_to: str, max_months: int = 3) -> list[
         chunks.append((cursor.isoformat(), chunk_end.isoformat()))
         cursor = date.fromordinal(chunk_end.toordinal() + 1)
     return chunks
+
+
+def portal_query_plan(date_from: str, date_to: str, max_months: int = 3) -> list[dict]:
+    """Build a deterministic local query plan; no portal interaction occurs here."""
+    return [
+        {
+            "date_from": start,
+            "date_to": end,
+            "categories": list(INVOICE_QUERY_CATEGORIES),
+            "invoice_views": ["regular_e_invoice", "pos_generated_invoice"],
+            "sequential": True,
+        }
+        for start, end in split_date_range(date_from, date_to, max_months=max_months)
+    ]
 
 
 def classify_invoice_view_labels(labels: list[str]) -> dict:
