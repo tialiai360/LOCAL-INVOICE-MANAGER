@@ -68,34 +68,120 @@ async def import_zip(file:UploadFile=File(...)):
 
 @app.post('/api/import/payments')
 async def import_payments(file:UploadFile=File(...)):
-    name=Path(file.filename).name; data=await file.read(); batch=datetime.now().strftime('%Y%m%d%H%M%S')
-    PAYMENT_DIR.mkdir(parents=True,exist_ok=True); dest=PAYMENT_DIR/f'{batch}_{name}'; dest.write_bytes(data)
+    name=Path(file.filename or 'payments.csv').name
+    if not name.lower().endswith(('.xlsx','.csv')):
+        raise HTTPException(400,'Hỗ trợ XLSX hoặc CSV')
+    data=await file.read()
+    if not data:
+        raise HTTPException(400,'File thanh toán rỗng')
+    digest=hashlib.sha256(data).hexdigest()
+
+    with connect() as c:
+        previous=c.execute(
+            'SELECT batch_id,row_count FROM payment_import_files WHERE sha256=?',
+            (digest,),
+        ).fetchone()
+    if previous:
+        return {
+            'ok': True,
+            'duplicate': True,
+            'imported': previous['row_count'],
+            'batch_id': previous['batch_id'],
+            'message': 'File này đã được nhập trước đó; không nhập trùng.',
+        }
+
+    batch=datetime.now().strftime('%Y%m%d%H%M%S%f')
+    PAYMENT_DIR.mkdir(parents=True,exist_ok=True)
+    dest=PAYMENT_DIR/f'{batch}_{name}'
+    dest.write_bytes(data)
+    aliases={
+        'seller_tax_id':['mst','mã số thuế','mst người bán'],
+        'seller_name':['nhà cung cấp','tên người bán','tên đơn vị'],
+        'invoice_symbol':['ký hiệu hóa đơn','ký hiệu'],
+        'invoice_number':['số hóa đơn','số hđ'],
+        'invoice_date':['ngày hóa đơn','ngày lập'],
+        'amount':['số tiền thanh toán','tổng thanh toán','số tiền'],
+        'payment_date':['ngày thanh toán'],
+        'reference':['mã giao dịch','số chứng từ'],
+        'description':['nội dung'],
+    }
+    def canonical_header(value):
+        return str(value or '').strip().lower().replace('_',' ').replace('\ufeff','')
+
     records=[]
     if name.lower().endswith('.xlsx'):
-        wb=load_workbook(io.BytesIO(data),data_only=True,read_only=True); ws=wb.active
-        it=ws.iter_rows(values_only=True); headers=[str(x or '').strip().lower() for x in next(it,[]) ]
-        aliases={'seller_tax_id':['mst','mã số thuế','mst người bán'],'seller_name':['nhà cung cấp','tên người bán','tên đơn vị'],'invoice_symbol':['ký hiệu hóa đơn','ký hiệu'],'invoice_number':['số hóa đơn','số hđ'],'invoice_date':['ngày hóa đơn','ngày lập'],'amount':['số tiền thanh toán','tổng thanh toán','số tiền'],'payment_date':['ngày thanh toán'],'reference':['mã giao dịch','số chứng từ'],'description':['nội dung']}
-        idx={k:next((headers.index(a) for a in aa if a in headers),None) for k,aa in aliases.items()}
-        for row in it:
-            def val(k): return row[idx[k]] if idx[k] is not None and idx[k]<len(row) else None
-            if val('amount') is None: continue
-            records.append({k:val(k) for k in aliases})
-        wb.close()
-    elif name.lower().endswith('.csv'):
-        textdata=data.decode('utf-8-sig'); records=list(csv.DictReader(io.StringIO(textdata)))
-    else: raise HTTPException(400,'Hỗ trợ XLSX hoặc CSV')
-    count=0
+        try:
+            wb=load_workbook(io.BytesIO(data),data_only=True,read_only=True)
+            ws=wb.active
+            iterator=ws.iter_rows(values_only=True)
+            headers=[canonical_header(x) for x in next(iterator,[])]
+            indexes={key:next((headers.index(canonical_header(alias)) for alias in options if canonical_header(alias) in headers),None) for key,options in aliases.items()}
+            for row in iterator:
+                record={key:(row[indexes[key]] if indexes[key] is not None and indexes[key]<len(row) else None) for key in aliases}
+                if any(value is not None and str(value).strip() for value in record.values()):
+                    records.append(record)
+            wb.close()
+        except Exception as exc:
+            raise HTTPException(400,f'Không đọc được file Excel: {exc}')
+    else:
+        try:
+            reader=csv.DictReader(io.StringIO(data.decode('utf-8-sig')))
+            header_map={canonical_header(h):h for h in (reader.fieldnames or [])}
+            indexes={key:next((header_map[canonical_header(alias)] for alias in options if canonical_header(alias) in header_map),None) for key,options in aliases.items()}
+            for row in reader:
+                record={key:(row.get(indexes[key]) if indexes[key] else None) for key in aliases}
+                if any(value is not None and str(value).strip() for value in record.values()):
+                    records.append(record)
+        except UnicodeDecodeError:
+            raise HTTPException(400,'CSV phải sử dụng UTF-8 hoặc UTF-8 có BOM')
+
+    missing=[key for key in ('seller_tax_id','invoice_symbol','invoice_number','amount') if not any(r.get(key) not in (None,'') for r in records)]
+    if missing:
+        raise HTTPException(400,'Thiếu cột bắt buộc: MST người bán, ký hiệu hóa đơn, số hóa đơn, số tiền')
+
+    imported=0
+    skipped=0
+    now=datetime.now().isoformat(timespec='seconds')
     with connect() as c:
-        for r in records:
-            def norm(k):
-                v=r.get(k); return str(v).strip() if v is not None else None
-            amt=money(r.get('amount'))
-            if amt is None: continue
-            c.execute('INSERT INTO payments(batch_id,payment_date,seller_tax_id,seller_name,invoice_symbol,invoice_number,invoice_date,amount,reference,description,source_file,imported_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(batch,norm('payment_date'),norm('seller_tax_id'),norm('seller_name'),norm('invoice_symbol'),norm('invoice_number'),norm('invoice_date'),amt,norm('reference'),norm('description'),str(dest),datetime.now().isoformat(timespec='seconds'))); count+=1
-        # Recalculate matched payment status using exact composite identity; aggregate partial payments.
-        c.execute('''UPDATE invoices SET payment_status=CASE WHEN COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.seller_tax_id=invoices.seller_tax_id AND p.invoice_symbol=invoices.invoice_symbol AND p.invoice_number=invoices.invoice_number),0)>=COALESCE(invoices.grand_total,0) AND invoices.grand_total IS NOT NULL THEN 'PAID' WHEN COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.seller_tax_id=invoices.seller_tax_id AND p.invoice_symbol=invoices.invoice_symbol AND p.invoice_number=invoices.invoice_number),0)>0 THEN 'PARTIAL' ELSE 'UNMATCHED' END''')
-    log('PAYMENT_IMPORT',f'{name}: {count} rows')
-    return {'ok':True,'imported':count,'batch_id':batch}
+        # Recheck inside the transaction to avoid duplicate imports from two requests.
+        if c.execute('SELECT 1 FROM payment_import_files WHERE sha256=?',(digest,)).fetchone():
+            return {'ok':True,'duplicate':True,'imported':0,'message':'File đã được nhập trước đó.'}
+        for record in records:
+            def norm(key):
+                value=record.get(key)
+                return str(value).strip() if value is not None else None
+            amount=money(record.get('amount'))
+            if not all(norm(key) for key in ('seller_tax_id','invoice_symbol','invoice_number')) or amount is None:
+                skipped+=1
+                continue
+            c.execute(
+                'INSERT INTO payments(batch_id,payment_date,seller_tax_id,seller_name,invoice_symbol,invoice_number,invoice_date,amount,reference,description,source_file,imported_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                (batch,norm('payment_date'),norm('seller_tax_id'),norm('seller_name'),norm('invoice_symbol'),norm('invoice_number'),norm('invoice_date'),amount,norm('reference'),norm('description'),str(dest),now),
+            )
+            imported+=1
+        c.execute(
+            'INSERT INTO payment_import_files(sha256,batch_id,source_file,imported_at,row_count) VALUES(?,?,?,?,?)',
+            (digest,batch,str(dest),now,imported),
+        )
+        # Amount/date are validation data; matching uses the exact invoice identity.
+        c.execute('''UPDATE invoices SET payment_status=
+          CASE
+            WHEN grand_total IS NOT NULL AND COALESCE((
+              SELECT SUM(p.amount) FROM payments p
+              WHERE p.seller_tax_id=invoices.seller_tax_id
+                AND p.invoice_symbol=invoices.invoice_symbol
+                AND p.invoice_number=invoices.invoice_number
+            ),0)>=grand_total THEN 'PAID'
+            WHEN COALESCE((
+              SELECT SUM(p.amount) FROM payments p
+              WHERE p.seller_tax_id=invoices.seller_tax_id
+                AND p.invoice_symbol=invoices.invoice_symbol
+                AND p.invoice_number=invoices.invoice_number
+            ),0)>0 THEN 'PARTIAL'
+            ELSE 'UNMATCHED'
+          END''')
+    log('PAYMENT_IMPORT',f'{name}: imported={imported}; skipped={skipped}; SHA256={digest}')
+    return {'ok':True,'duplicate':False,'imported':imported,'skipped':skipped,'batch_id':batch}
 
 @app.post('/api/invoices/{invoice_id}/attach/{kind}')
 async def attach_file(invoice_id:int, kind:str, file:UploadFile=File(...)):
