@@ -29,12 +29,10 @@ if not "%BRANCH%"=="main" (
   exit /b 1
 )
 
-git diff --quiet
-if errorlevel 1 goto LOCAL_CHANGES
-git diff --cached --quiet
-if errorlevel 1 goto LOCAL_CHANGES
-
-for /f %%i in ('git ls-files --others --exclude-standard') do goto LOCAL_CHANGES
+REM This script may be the only untracked file on a machine that has not
+REM pulled it yet. Ignore that one exact path; protect every other change.
+git status --porcelain --untracked-files=all | findstr /v /x /c:"?? SYNC_FROM_GITHUB.bat" >nul
+if not errorlevel 1 goto LOCAL_CHANGES
 
 echo [1/2] Fetching latest changes...
 git fetch origin
