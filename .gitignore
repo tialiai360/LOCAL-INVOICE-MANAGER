@@ -1,26 +1,6 @@
 # Python
 __pycache__/
 *.py[cod]
-<<<<<<< HEAD
-.venv/
-.pytest_cache/
-
-# Secrets and local configuration
-.env
-.env.*
-!.env.example
-secrets/
-
-# Local business data - NEVER commit
-LOCAL_INVOICE_MANAGER/
-data/
-*.sqlite3
-*.sqlite3-shm
-*.sqlite3-wal
-*.db
-*.db-shm
-*.db-wal
-=======
 *.pyd
 .Python
 .venv/
@@ -30,6 +10,9 @@ ENV/
 build/
 dist/
 *.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
 
 # Local environment and secrets
 .env
@@ -42,7 +25,8 @@ credentials/
 token.json
 client_secret*.json
 
-# Local application data (never sync operational data through Git)
+# Local operational data - never sync through Git
+LOCAL_INVOICE_MANAGER/
 01_DATABASE/
 02_INVOICES/
 03_PAYMENT/
@@ -58,34 +42,25 @@ instance/
 *.sqlite3
 *.db-wal
 *.db-shm
->>>>>>> ce46448f6f970c76c4f1467edabc7651668cb0e6
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Invoice and payment source/export files
 *.zip
 *.xml
 *.pdf
 *.xlsx
-<<<<<<< HEAD
+*.xls
 *.csv
 *.mp4
 
-# Runtime
-*.log
-browser_profile/
-playwright/.cache/
-.DS_Store
-Thumbs.db
-=======
-*.xls
-*.csv
-
-# Runtime
+# Runtime and editor
 *.log
 *.pid
 *.lock
-.DS_Store
-Thumbs.db
+browser_profile/
+playwright/.cache/
 .vscode/
 .idea/
-.pytest_cache/
-.coverage
-htmlcov/
->>>>>>> ce46448f6f970c76c4f1467edabc7651668cb0e6
+.DS_Store
+Thumbs.db
